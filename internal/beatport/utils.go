@@ -19,34 +19,6 @@ type NamingPreferences struct {
 	KeySystem          string
 }
 
-// These regexps and replacers are immutable and reused on hot paths
-// (filename and directory templating, JSON unmarshalling), so they are
-// compiled once at package initialization instead of on every call.
-var (
-	templatePlaceholderRegexp = regexp.MustCompile(`\{(\w+)}`)
-
-	sanitizedStringReplacer = strings.NewReplacer(
-		"\\n", "",
-		"\\r", "",
-		"\\t", "",
-	)
-
-	sanitizeForPathReplacer = strings.NewReplacer(
-		"\\", "",
-		"/", "",
-	)
-
-	sanitizePathReplacer = strings.NewReplacer(
-		"<", "",
-		">", "",
-		":", "",
-		"\"", "",
-		"|", "",
-		"?", "",
-		"*", "",
-	)
-)
-
 func (d *Duration) Display() string {
 	seconds := *d / 1000
 	hours := seconds / 3600
@@ -60,7 +32,12 @@ func (d *Duration) Display() string {
 
 func (s *SanitizedString) UnmarshalJSON(data []byte) error {
 	rawValue := string(bytes.Trim(data, `"`))
-	sanitized := sanitizedStringReplacer.Replace(rawValue)
+	r := strings.NewReplacer(
+		"\\n", "",
+		"\\r", "",
+		"\\t", "",
+	)
+	sanitized := r.Replace(rawValue)
 	*s = SanitizedString(strings.Join(strings.Fields(sanitized), " "))
 	return nil
 }
@@ -70,7 +47,11 @@ func (s *SanitizedString) String() string {
 }
 
 func SanitizeForPath(s string) string {
-	return strings.Join(strings.Fields(sanitizeForPathReplacer.Replace(s)), " ")
+	r := strings.NewReplacer(
+		"\\", "",
+		"/", "",
+	)
+	return strings.Join(strings.Fields(r.Replace(s)), " ")
 }
 
 func SanitizePath(name string, whitespace string) string {
@@ -78,10 +59,22 @@ func SanitizePath(name string, whitespace string) string {
 		name = name[:250]
 	}
 
-	name = sanitizePathReplacer.Replace(name)
-	if whitespace != "" {
-		name = strings.ReplaceAll(name, " ", whitespace)
+	oldnew := []string{
+		"<", "",
+		">", "",
+		":", "",
+		"\"", "",
+		"|", "",
+		"?", "",
+		"*", "",
 	}
+
+	if whitespace != "" {
+		oldnew = append(oldnew, " ", whitespace)
+	}
+
+	r := strings.NewReplacer(oldnew...)
+	name = r.Replace(name)
 
 	return strings.Join(strings.Fields(name), " ")
 }
@@ -94,7 +87,8 @@ func NumberWithPadding(value, total, padding int) string {
 }
 
 func ParseTemplate(template string, values map[string]string) string {
-	result := templatePlaceholderRegexp.ReplaceAllStringFunc(template, func(placeholder string) string {
+	re := regexp.MustCompile(`\{(\w+)}`)
+	result := re.ReplaceAllStringFunc(template, func(placeholder string) string {
 		key := strings.Trim(placeholder, "{}")
 		if value, found := values[key]; found {
 			return value
@@ -104,6 +98,13 @@ func ParseTemplate(template string, values map[string]string) string {
 	return result
 }
 
-func storeUrl(id int64, entity, slug string) string {
-	return fmt.Sprintf("https://www.beatport.com/%s/%s/%d", entity, slug, id)
+func storeUrl(id int64, entity, slug string, store Store) string {
+	var domain string
+	switch store {
+	default:
+		domain = "beatport.com"
+	case StoreBeatsource:
+		domain = "beatsource.com"
+	}
+	return fmt.Sprintf("https://www.%s/%s/%s/%d", domain, entity, slug, id)
 }

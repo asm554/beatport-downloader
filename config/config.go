@@ -12,11 +12,14 @@ import (
 )
 
 type AppConfig struct {
-	Username      string `yaml:"username,omitempty"`
-	Password      string `yaml:"password,omitempty"`
-	Quality       string `yaml:"quality,omitempty"`
-	WriteErrorLog bool   `yaml:"write_error_log,omitempty"`
-	ShowProgress  bool   `yaml:"show_progress,omitempty"`
+	Username       string `yaml:"username,omitempty"`
+	Password       string `yaml:"password,omitempty"`
+	AccessToken    string `yaml:"access_token,omitempty"`
+	RefreshToken   string `yaml:"refresh_token,omitempty"`
+	TokenExpiresAt int64  `yaml:"token_expires_at,omitempty"`
+	Quality        string `yaml:"quality,omitempty"`
+	WriteErrorLog  bool   `yaml:"write_error_log,omitempty"`
+	ShowProgress   bool   `yaml:"show_progress,omitempty"`
 
 	MaxGlobalWorkers   int `yaml:"max_global_workers,omitempty"`
 	MaxDownloadWorkers int `yaml:"max_download_workers,omitempty"`
@@ -100,10 +103,6 @@ func Parse(filePath string) (*AppConfig, error) {
 	decoder := yaml.NewDecoder(file)
 	if err := decoder.Decode(&config); err != nil {
 		return nil, fmt.Errorf("failed to decode config file: %w", err)
-	}
-
-	if config.Username == "" || config.Password == "" {
-		return nil, fmt.Errorf("username or password is not provided")
 	}
 
 	if config.Quality == "medium-hls" && !FFMPEGInstalled() {

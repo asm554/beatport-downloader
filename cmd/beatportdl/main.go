@@ -35,8 +35,14 @@ type application struct {
 	urls             []string
 	activeFiles      map[string]struct{}
 	activeFilesMutex sync.RWMutex
+	statsMutex       sync.Mutex
+	downloadedCount  int
+	skippedPermCount int
+	failedCount      int
 
-	bp *beatport.Beatport
+	bp   *beatport.Beatport
+	bs   *beatport.Beatport
+	auth *beatport.Auth
 }
 
 func main() {
@@ -87,19 +93,56 @@ func main() {
 	}
 
 	auth := beatport.NewAuth(cfg.Username, cfg.Password, cachePath)
-	bp := beatport.New(cfg.Proxy, auth)
+	bp := beatport.New(beatport.StoreBeatport, cfg.Proxy, auth)
+	bs := beatport.New(beatport.StoreBeatsource, cfg.Proxy, auth)
 
-	if err := auth.LoadCache(); err != nil {
-		if err := auth.Init(bp); err != nil {
-			app.FatalError("beatport", err)
+	if cfg.AccessToken != "" {
+		if err := auth.LoadCache(); err != nil || auth.AccessToken() != cfg.AccessToken {
+			auth.SetTokenPair(cfg.AccessToken, cfg.RefreshToken, cfg.TokenExpiresAt)
+			if err := auth.WriteCache(); err != nil {
+				app.LogError("beatport", fmt.Errorf("write token cache: %w", err))
+			}
 		}
+	} else if err := auth.EnsureValidToken(bp); err != nil {
+		app.FatalError("beatport", err)
 	}
 
 	app.bp = bp
+	app.bs = bs
+	app.auth = auth
+
 	quitFlag := flag.Bool("q", false, "Quit the main loop after finishing")
+	trackListModeFlag := flag.Bool("tracklist", false, "Resolve and download tracks from an Artist - Title list")
+	trackListFileFlag := flag.String("tracklist-file", "", "Text file containing Artist - Title lines")
+	playlistModeFlag := flag.Bool("playlist", false, "Create or fill a Beatport playlist from a track list")
+	playlistIDFlag := flag.Int64("playlist-id", 0, "Fill an existing Beatport playlist ID")
+	playlistNameFlag := flag.String("playlist-name", "", "Name for a new private Beatport playlist")
+	playlistFileFlag := flag.String("playlist-file", "", "Text file containing Artist - Title lines")
+	qualityFlag := flag.String("quality", "", "Override download quality: lossless, high, medium, or medium-hls")
 
 	flag.Parse()
 	inputArgs := flag.Args()
+	if *qualityFlag != "" {
+		switch *qualityFlag {
+		case "lossless", "high", "medium", "medium-hls":
+			app.config.Quality = *qualityFlag
+		default:
+			app.FatalError("quality", fmt.Errorf("ungültige Qualität: %s", *qualityFlag))
+		}
+	}
+
+	if *playlistModeFlag {
+		if err := app.playlistWizard(*playlistFileFlag, *playlistNameFlag, *playlistIDFlag); err != nil {
+			app.FatalError("playlist", err)
+		}
+		return
+	}
+	if *trackListModeFlag {
+		if err := app.trackListDownloadWizard(*trackListFileFlag, "Trackliste"); err != nil {
+			app.FatalError("tracklist", err)
+		}
+		return
+	}
 
 	for _, arg := range inputArgs {
 		if strings.HasSuffix(arg, ".txt") {
@@ -117,15 +160,21 @@ func main() {
 		app.pbp = mpb.New(mpb.WithAutoRefresh(), mpb.WithOutput(color.Output))
 		app.logWriter = app.pbp
 		app.activeFiles = make(map[string]struct{}, len(app.urls))
+		app.resetRunStats()
 
 		for _, url := range app.urls {
 			app.globalWorker(func() {
+				if isYouTubeURL(url) {
+					app.handleYouTubeMix(url)
+					return
+				}
 				app.handleUrl(url)
 			})
 		}
 
 		app.wg.Wait()
 		app.pbp.Shutdown()
+		app.printRunStats()
 
 		if *quitFlag || ctx.Err() != nil {
 			break

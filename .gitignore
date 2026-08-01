@@ -3,6 +3,9 @@
 .idea
 .env
 bin/
+vendor/
+/beatportdl-web
+.claude/
 temp/
 error.log
 beatportdl-credentials.json

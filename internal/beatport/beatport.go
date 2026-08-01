@@ -5,16 +5,20 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/url"
+	"strings"
 	"time"
 )
 
 const (
-	beatportBaseUrl = "https://api.beatport.com/v4"
+	beatportBaseUrl   = "https://api.beatport.com/v4"
+	beatsourceBaseUrl = "https://api.beatsource.com/v4"
 )
 
 type Beatport struct {
+	store   Store
 	client  *http.Client
 	headers map[string]string
 	auth    *Auth
@@ -32,20 +36,9 @@ type Paginated[T any] struct {
 	Page     string  `json:"page"`
 	PerPage  int     `json:"per_page"`
 	Results  []T     `json:"results"`
-	Facets   Facets  `json:"facets"`
 }
 
-type Facets struct {
-	Fields map[string][]Facet `json:"fields"`
-}
-
-type Facet struct {
-	ID    int64  `json:"id"`
-	Name  string `json:"name"`
-	Count int    `json:"count"`
-}
-
-func New(proxyUrl string, auth *Auth) *Beatport {
+func New(store Store, proxyUrl string, auth *Auth) *Beatport {
 	transport := &http.Transport{}
 	if proxyUrl != "" {
 		proxyURL, _ := url.Parse(proxyUrl)
@@ -59,7 +52,8 @@ func New(proxyUrl string, auth *Auth) *Beatport {
 		"user-agent":      "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/123.0.0.0 Safari/537.36",
 	}
 	f := Beatport{
-		auth: auth,
+		store: store,
+		auth:  auth,
 		client: &http.Client{
 			Timeout:   time.Duration(40) * time.Second,
 			Transport: transport,
@@ -75,7 +69,7 @@ func New(proxyUrl string, auth *Auth) *Beatport {
 func (b *Beatport) fetch(method, endpoint string, payload interface{}, contentType string) (*http.Response, error) {
 	var body bytes.Buffer
 
-	if endpoint != tokenEndpoint && endpoint != authEndpoint && endpoint != loginEndpoint {
+	if !isAuthBootstrapEndpoint(endpoint) {
 		if err := b.auth.Check(b); err != nil {
 			return nil, err
 		}
@@ -98,7 +92,7 @@ func (b *Beatport) fetch(method, endpoint string, payload interface{}, contentTy
 		}
 	}
 
-	req, err := http.NewRequest(method, beatportBaseUrl+endpoint, &body)
+	req, err := http.NewRequest(method, b.baseURL()+endpoint, &body)
 	if err != nil {
 		return nil, fmt.Errorf("failed to create request: %w", err)
 	}
@@ -111,8 +105,8 @@ func (b *Beatport) fetch(method, endpoint string, payload interface{}, contentTy
 		req.Header.Set("Content-Type", contentType)
 	}
 
-	if b.auth.tokenPair != nil {
-		req.Header.Set("Authorization", fmt.Sprintf("Bearer %s", b.auth.tokenPair.AccessToken))
+	if accessToken := b.auth.AccessToken(); accessToken != "" {
+		req.Header.Set("Authorization", fmt.Sprintf("Bearer %s", accessToken))
 	}
 
 	resp, err := b.client.Do(req)
@@ -120,9 +114,16 @@ func (b *Beatport) fetch(method, endpoint string, payload interface{}, contentTy
 		return nil, fmt.Errorf("request failed: %w", err)
 	}
 
-	if resp.StatusCode != http.StatusOK && resp.StatusCode != http.StatusFound {
-		if resp.StatusCode == http.StatusUnauthorized && endpoint != tokenEndpoint && endpoint != authEndpoint && endpoint != loginEndpoint {
+	if resp.StatusCode < http.StatusOK || resp.StatusCode >= http.StatusMultipleChoices {
+		if resp.StatusCode == http.StatusUnauthorized && !isAuthBootstrapEndpoint(endpoint) {
+			_ = resp.Body.Close()
+			if !b.auth.CanReauthorize() {
+				return nil, ErrTokenExpired
+			}
 			b.auth.Invalidate()
+			if err := b.auth.Check(b); err != nil {
+				return nil, err
+			}
 			return b.fetch(method, endpoint, payload, contentType)
 		}
 		defer resp.Body.Close()
@@ -139,6 +140,14 @@ func (b *Beatport) fetch(method, endpoint string, payload interface{}, contentTy
 				resp.StatusCode,
 				detail,
 			)
+		}
+		body, _ := io.ReadAll(resp.Body)
+		if len(body) > 0 {
+			msg := strings.TrimSpace(string(body))
+			if len(msg) > 220 {
+				msg = msg[:220]
+			}
+			return nil, fmt.Errorf("request failed with status code: %d - %s", resp.StatusCode, msg)
 		}
 		return nil, fmt.Errorf("request failed with status code: %d", resp.StatusCode)
 	}
@@ -161,4 +170,27 @@ func encodeFormPayload(payload interface{}) (url.Values, error) {
 	}
 
 	return values, nil
+}
+
+func (b *Beatport) baseURL() string {
+	switch b.store {
+	case StoreBeatsource:
+		return beatsourceBaseUrl
+	default:
+		return beatportBaseUrl
+	}
+}
+
+func (b *Beatport) domainBaseURL() string {
+	switch b.store {
+	case StoreBeatsource:
+		return "https://api.beatsource.com"
+	default:
+		return "https://api.beatport.com"
+	}
+}
+
+func isAuthBootstrapEndpoint(endpoint string) bool {
+	return endpoint == tokenEndpoint ||
+		strings.HasPrefix(endpoint, "/auth/o/authorize/")
 }

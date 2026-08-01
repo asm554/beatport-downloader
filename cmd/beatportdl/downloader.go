@@ -1,13 +1,11 @@
 package main
 
 import (
-	"context"
 	"errors"
 	"fmt"
 	"github.com/google/uuid"
 	"os"
 	"path/filepath"
-	"resenje.org/singleflight"
 	"strconv"
 	"strings"
 	"sync"
@@ -17,6 +15,7 @@ import (
 )
 
 func (app *application) errorLogWrapper(url, step string, err error) {
+	app.incFailed()
 	app.LogError(fmt.Sprintf("[%s] %s", url, step), err)
 }
 
@@ -124,7 +123,7 @@ var (
 	ErrTrackFileExists = errors.New("file already exists")
 )
 
-func (app *application) saveTrack(track *beatport.Track, directory string, quality string) (string, error) {
+func (app *application) saveTrack(inst *beatport.Beatport, track *beatport.Track, directory string, quality string) (string, error) {
 	var fileExtension string
 	var displayQuality string
 
@@ -133,16 +132,26 @@ func (app *application) saveTrack(track *beatport.Track, directory string, quali
 
 	switch app.config.Quality {
 	case "medium-hls":
-		trackStream, err := app.bp.StreamTrack(track.ID)
+		trackStream, err := inst.StreamTrack(track.ID)
 		if err != nil {
+			if isTrackPermissionError(err) {
+				app.incSkippedPermission()
+				app.infoLogWrapper(track.StoreUrl(), "skipping: no streaming permission")
+				return "", nil
+			}
 			return "", err
 		}
 		fileExtension = ".m4a"
 		displayQuality = "AAC 128kbps - HLS"
 		stream = trackStream
 	default:
-		trackDownload, err := app.bp.DownloadTrack(track.ID, quality)
+		trackDownload, err := inst.DownloadTrack(track.ID, quality)
 		if err != nil {
+			if isTrackPermissionError(err) {
+				app.incSkippedPermission()
+				app.infoLogWrapper(track.StoreUrl(), "skipping: no streaming permission")
+				return "", nil
+			}
 			return "", err
 		}
 		switch trackDownload.StreamQuality {
@@ -171,35 +180,39 @@ func (app *application) saveTrack(track *beatport.Track, directory string, quali
 			KeySystem:          app.config.KeySystem,
 		},
 	)
-	filePath := fmt.Sprintf("%s/%s%s", directory, fileName, fileExtension)
-	if _, err := os.Stat(filePath); err == nil {
-		app.activeFilesMutex.RLock()
-		_, exists := app.activeFiles[filePath]
-		app.activeFilesMutex.RUnlock()
-
-		if exists {
-			i := 1
-			for {
-				filePath = fmt.Sprintf("%s/%s (%d)%s", directory, fileName, i, fileExtension)
-				if _, err := os.Stat(filePath); os.IsNotExist(err) {
-					break
-				}
-				i++
+	filePath := filepath.Join(directory, fileName+fileExtension)
+	app.activeFilesMutex.Lock()
+	if _, active := app.activeFiles[filePath]; active {
+		for i := 1; ; i++ {
+			candidate := filepath.Join(directory, fmt.Sprintf("%s (%d)%s", fileName, i, fileExtension))
+			_, candidateActive := app.activeFiles[candidate]
+			_, statErr := os.Stat(candidate)
+			if !candidateActive && os.IsNotExist(statErr) {
+				filePath = candidate
+				break
 			}
-		} else {
-			switch app.config.TrackExists {
-			case "skip":
-				return "", nil
-			case "update":
-				app.infoLogWrapper(track.StoreUrl(), "updating tags")
-				return filePath, nil
-			case "error":
-				return "", ErrTrackFileExists
+			if statErr != nil && !os.IsNotExist(statErr) {
+				app.activeFilesMutex.Unlock()
+				return "", fmt.Errorf("check destination file: %w", statErr)
 			}
 		}
+	} else if _, statErr := os.Stat(filePath); statErr == nil {
+		switch app.config.TrackExists {
+		case "skip":
+			app.activeFilesMutex.Unlock()
+			return "", nil
+		case "update":
+			app.activeFilesMutex.Unlock()
+			app.infoLogWrapper(track.StoreUrl(), "updating tags")
+			return filePath, nil
+		case "error":
+			app.activeFilesMutex.Unlock()
+			return "", ErrTrackFileExists
+		}
+	} else if !os.IsNotExist(statErr) {
+		app.activeFilesMutex.Unlock()
+		return "", fmt.Errorf("check destination file: %w", statErr)
 	}
-
-	app.activeFilesMutex.Lock()
 	app.activeFiles[filePath] = struct{}{}
 	app.activeFilesMutex.Unlock()
 
@@ -217,7 +230,7 @@ func (app *application) saveTrack(track *beatport.Track, directory string, quali
 			return "", err
 		}
 	} else if stream != nil {
-		segments, key, err := getStreamSegments(stream.Url)
+		segments, key, err := app.getStreamSegments(stream.Url)
 		if err != nil {
 			return "", fmt.Errorf("get stream segments: %v", err)
 		}
@@ -382,14 +395,18 @@ func (app *application) tagTrack(location string, track *beatport.Track, coverPa
 	return nil
 }
 
-func (app *application) handleTrack(track *beatport.Track, downloadsDir string, coverPath string) error {
-	location, err := app.saveTrack(track, downloadsDir, app.config.Quality)
+func (app *application) handleTrack(inst *beatport.Beatport, track *beatport.Track, downloadsDir string, coverPath string) error {
+	location, err := app.saveTrack(inst, track, downloadsDir, app.config.Quality)
 	if err != nil {
 		return fmt.Errorf("save track: %v", err)
 	}
-	if err = app.tagTrack(location, track, coverPath); err != nil && location != "" {
+	if location == "" {
+		return nil
+	}
+	if err = app.tagTrack(location, track, coverPath); err != nil {
 		return fmt.Errorf("tag track: %v", err)
 	}
+	app.incDownloaded()
 	return nil
 }
 
@@ -397,6 +414,52 @@ func (app *application) cleanup(downloadsDir string) {
 	if downloadsDir != app.config.DownloadsDirectory {
 		os.Remove(downloadsDir)
 	}
+}
+
+func isTrackPermissionError(err error) bool {
+	if err == nil {
+		return false
+	}
+	msg := strings.ToLower(err.Error())
+	return strings.Contains(msg, "status code: 403") &&
+		(strings.Contains(msg, "do not have permission") ||
+			strings.Contains(msg, "permission"))
+}
+
+func (app *application) resetRunStats() {
+	app.statsMutex.Lock()
+	app.downloadedCount = 0
+	app.skippedPermCount = 0
+	app.failedCount = 0
+	app.statsMutex.Unlock()
+}
+
+func (app *application) incDownloaded() {
+	app.statsMutex.Lock()
+	app.downloadedCount++
+	app.statsMutex.Unlock()
+}
+
+func (app *application) incSkippedPermission() {
+	app.statsMutex.Lock()
+	app.skippedPermCount++
+	app.statsMutex.Unlock()
+}
+
+func (app *application) incFailed() {
+	app.statsMutex.Lock()
+	app.failedCount++
+	app.statsMutex.Unlock()
+}
+
+func (app *application) printRunStats() {
+	app.statsMutex.Lock()
+	downloaded := app.downloadedCount
+	skipped := app.skippedPermCount
+	failed := app.failedCount
+	app.statsMutex.Unlock()
+	fmt.Print("\n")
+	fmt.Printf("Summary: downloaded=%d, skipped_permission=%d, failed=%d\n\n", downloaded, skipped, failed)
 }
 
 func ForPaginated[T any](
@@ -433,32 +496,43 @@ func (app *application) handleUrl(url string) {
 		return
 	}
 
+	var inst *beatport.Beatport
+	switch link.Store {
+	case beatport.StoreBeatport:
+		inst = app.bp
+	case beatport.StoreBeatsource:
+		inst = app.bs
+	default:
+		app.LogError("handle URL", ErrUnsupportedLinkStore)
+		return
+	}
+
 	switch link.Type {
 	case beatport.TrackLink:
-		app.handleTrackLink(link)
+		app.handleTrackLink(inst, link)
 	case beatport.ReleaseLink:
-		app.handleReleaseLink(link)
+		app.handleReleaseLink(inst, link)
 	case beatport.PlaylistLink:
-		app.handlePlaylistLink(link)
+		app.handlePlaylistLink(inst, link)
 	case beatport.ChartLink:
-		app.handleChartLink(link)
+		app.handleChartLink(inst, link)
 	case beatport.LabelLink:
-		app.handleLabelLink(link)
+		app.handleLabelLink(inst, link)
 	case beatport.ArtistLink:
-		app.handleArtistLink(link)
+		app.handleArtistLink(inst, link)
 	default:
 		app.LogError("handle URL", ErrUnsupportedLinkType)
 	}
 }
 
-func (app *application) handleTrackLink(link *beatport.Link) {
-	track, err := app.bp.GetTrack(link.ID)
+func (app *application) handleTrackLink(inst *beatport.Beatport, link *beatport.Link) {
+	track, err := inst.GetTrack(link.ID)
 	if err != nil {
 		app.errorLogWrapper(link.Original, "fetch track", err)
 		return
 	}
 
-	release, err := app.bp.GetRelease(track.Release.ID)
+	release, err := inst.GetRelease(track.Release.ID)
 	if err != nil {
 		app.errorLogWrapper(link.Original, "fetch track release", err)
 		return
@@ -481,7 +555,7 @@ func (app *application) handleTrackLink(link *beatport.Link) {
 			}
 		}
 
-		if err := app.handleTrack(track, downloadsDir, cover); err != nil {
+		if err := app.handleTrack(inst, track, downloadsDir, cover); err != nil {
 			app.errorLogWrapper(link.Original, "handle track", err)
 			os.Remove(cover)
 			return
@@ -497,8 +571,8 @@ func (app *application) handleTrackLink(link *beatport.Link) {
 	app.cleanup(downloadsDir)
 }
 
-func (app *application) handleReleaseLink(link *beatport.Link) {
-	release, err := app.bp.GetRelease(link.ID)
+func (app *application) handleReleaseLink(inst *beatport.Beatport, link *beatport.Link) {
+	release, err := inst.GetRelease(link.ID)
 	if err != nil {
 		app.errorLogWrapper(link.Original, "fetch release", err)
 		return
@@ -523,13 +597,13 @@ func (app *application) handleReleaseLink(link *beatport.Link) {
 	wg := sync.WaitGroup{}
 	for _, trackUrl := range release.TrackUrls {
 		app.downloadWorker(&wg, func() {
-			trackLink, err := app.bp.ParseUrl(trackUrl)
+			trackLink, err := inst.ParseUrl(trackUrl)
 			if err != nil {
 				app.errorLogWrapper(link.Original, "parse track url", err)
 				return
 			}
 
-			track, err := app.bp.GetTrack(trackLink.ID)
+			track, err := inst.GetTrack(trackLink.ID)
 			if err != nil {
 				app.errorLogWrapper(trackUrl, "fetch release track", err)
 				return
@@ -537,7 +611,7 @@ func (app *application) handleReleaseLink(link *beatport.Link) {
 			trackStoreUrl := track.StoreUrl()
 			track.Release = *release
 
-			if err := app.handleTrack(track, downloadsDir, cover); err != nil {
+			if err := app.handleTrack(inst, track, downloadsDir, cover); err != nil {
 				app.errorLogWrapper(trackStoreUrl, "handle track", err)
 				return
 			}
@@ -553,8 +627,8 @@ func (app *application) handleReleaseLink(link *beatport.Link) {
 	app.cleanup(downloadsDir)
 }
 
-func (app *application) handlePlaylistLink(link *beatport.Link) {
-	playlist, err := app.bp.GetPlaylist(link.ID)
+func (app *application) handlePlaylistLink(inst *beatport.Beatport, link *beatport.Link) {
+	playlist, err := inst.GetPlaylist(link.ID)
 	if err != nil {
 		app.errorLogWrapper(link.Original, "fetch playlist", err)
 		return
@@ -567,11 +641,11 @@ func (app *application) handlePlaylistLink(link *beatport.Link) {
 	}
 
 	wg := sync.WaitGroup{}
-	err = ForPaginated[beatport.PlaylistItem](link.ID, "", app.bp.GetPlaylistItems, func(item beatport.PlaylistItem, i int) error {
+	err = ForPaginated[beatport.PlaylistItem](link.ID, "", inst.GetPlaylistItems, func(item beatport.PlaylistItem, i int) error {
 		app.downloadWorker(&wg, func() {
 			trackStoreUrl := item.Track.StoreUrl()
 
-			release, err := app.bp.GetRelease(item.Track.Release.ID)
+			release, err := inst.GetRelease(item.Track.Release.ID)
 			if err != nil {
 				app.errorLogWrapper(trackStoreUrl, "fetch track release", err)
 				return
@@ -579,7 +653,7 @@ func (app *application) handlePlaylistLink(link *beatport.Link) {
 			item.Track.Release = *release
 
 			trackDownloadsDir := downloadsDir
-			trackFull, err := app.bp.GetTrack(item.Track.ID)
+			trackFull, err := inst.GetTrack(item.Track.ID)
 			if err != nil {
 				app.errorLogWrapper(trackStoreUrl, "fetch full track", err)
 				return
@@ -603,7 +677,7 @@ func (app *application) handlePlaylistLink(link *beatport.Link) {
 				}
 			}
 
-			if err := app.handleTrack(&item.Track, trackDownloadsDir, cover); err != nil {
+			if err := app.handleTrack(inst, &item.Track, trackDownloadsDir, cover); err != nil {
 				app.errorLogWrapper(trackStoreUrl, "handle track", err)
 				os.Remove(cover)
 				app.cleanup(trackDownloadsDir)
@@ -630,8 +704,8 @@ func (app *application) handlePlaylistLink(link *beatport.Link) {
 	wg.Wait()
 }
 
-func (app *application) handleChartLink(link *beatport.Link) {
-	chart, err := app.bp.GetChart(link.ID)
+func (app *application) handleChartLink(inst *beatport.Beatport, link *beatport.Link) {
+	chart, err := inst.GetChart(link.ID)
 	if err != nil {
 		app.errorLogWrapper(link.Original, "fetch chart", err)
 		return
@@ -657,11 +731,11 @@ func (app *application) handleChartLink(link *beatport.Link) {
 		})
 	}
 
-	err = ForPaginated[beatport.Track](link.ID, "", app.bp.GetChartTracks, func(track beatport.Track, i int) error {
+	err = ForPaginated[beatport.Track](link.ID, "", inst.GetChartTracks, func(track beatport.Track, i int) error {
 		app.downloadWorker(&wg, func() {
 			trackStoreUrl := track.StoreUrl()
 
-			release, err := app.bp.GetRelease(track.Release.ID)
+			release, err := inst.GetRelease(track.Release.ID)
 			if err != nil {
 				app.errorLogWrapper(trackStoreUrl, "fetch track release", err)
 				return
@@ -669,7 +743,7 @@ func (app *application) handleChartLink(link *beatport.Link) {
 			track.Release = *release
 
 			trackDownloadsDir := downloadsDir
-			trackFull, err := app.bp.GetTrack(track.ID)
+			trackFull, err := inst.GetTrack(track.ID)
 			if err != nil {
 				app.errorLogWrapper(trackStoreUrl, "fetch full track", err)
 				return
@@ -693,7 +767,7 @@ func (app *application) handleChartLink(link *beatport.Link) {
 				}
 			}
 
-			if err := app.handleTrack(&track, trackDownloadsDir, cover); err != nil {
+			if err := app.handleTrack(inst, &track, trackDownloadsDir, cover); err != nil {
 				app.errorLogWrapper(trackStoreUrl, "handle track", err)
 				os.Remove(cover)
 				app.cleanup(trackDownloadsDir)
@@ -720,8 +794,8 @@ func (app *application) handleChartLink(link *beatport.Link) {
 	wg.Wait()
 }
 
-func (app *application) handleLabelLink(link *beatport.Link) {
-	label, err := app.bp.GetLabel(link.ID)
+func (app *application) handleLabelLink(inst *beatport.Beatport, link *beatport.Link) {
+	label, err := inst.GetLabel(link.ID)
 	if err != nil {
 		app.errorLogWrapper(link.Original, "fetch label", err)
 		return
@@ -733,58 +807,57 @@ func (app *application) handleLabelLink(link *beatport.Link) {
 		return
 	}
 
-	wg := sync.WaitGroup{}
-	var relGroup singleflight.Group[int64, *beatport.Release]
-
-	err = ForPaginated[beatport.Track](link.ID, link.Params, app.bp.GetLabelTracks, func(t beatport.Track, i int) error {
-		app.downloadWorker(&wg, func() {
-			trackStoreUrl := t.StoreUrl()
-
-			track, err := app.bp.GetTrack(t.ID)
-			if err != nil {
-				app.errorLogWrapper(trackStoreUrl, "fetch track", err)
-				return
-			}
-
-			release, _, err := relGroup.Do(context.Background(), track.Release.ID, func(ctx context.Context) (*beatport.Release, error) {
-				release, err := app.bp.GetRelease(track.Release.ID)
-				if err != nil {
-					return nil, err
-				}
-				return release, nil
-			})
-
-			if err != nil {
-				app.errorLogWrapper(trackStoreUrl, "fetch track release", err)
-				return
-			}
-
-			track.Release = *release
-
-			releaseDir, err := app.setupDownloadsDirectory(downloadsDir, release)
-			if err != nil {
-				app.errorLogWrapper(trackStoreUrl, "setup track release downloads directory", err)
+	err = ForPaginated[beatport.Release](link.ID, link.Params, inst.GetLabelReleases, func(release beatport.Release, i int) error {
+		app.globalWorker(func() {
+			releaseStoreUrl := release.StoreUrl()
+			releaseDir, releaseErr := app.setupDownloadsDirectory(downloadsDir, &release)
+			if releaseErr != nil {
+				app.errorLogWrapper(releaseStoreUrl, "setup release downloads directory", releaseErr)
 				return
 			}
 
 			var cover string
-			cover, err = app.downloadCover(release.Image, releaseDir)
-			if err != nil {
-				app.errorLogWrapper(trackStoreUrl, "download track release cover", err)
+			if app.requireCover(true, true) {
+				app.semAcquire(app.downloadSem)
+				cover, releaseErr = app.downloadCover(release.Image, releaseDir)
+				if releaseErr != nil {
+					app.errorLogWrapper(releaseStoreUrl, "download release cover", releaseErr)
+				}
+				app.semRelease(app.downloadSem)
 			}
 
-			if err := app.handleTrack(track, releaseDir, cover); err != nil {
-				app.errorLogWrapper(trackStoreUrl, "handle track", err)
+			wg := sync.WaitGroup{}
+			releaseErr = ForPaginated[beatport.Track](release.ID, "", inst.GetReleaseTracks, func(track beatport.Track, i int) error {
+				app.downloadWorker(&wg, func() {
+					trackStoreUrl := track.StoreUrl()
+					t, err := inst.GetTrack(track.ID)
+					if err != nil {
+						app.errorLogWrapper(trackStoreUrl, "fetch full track", err)
+						return
+					}
+					t.Release = release
+
+					if err := app.handleTrack(inst, t, releaseDir, cover); err != nil {
+						app.errorLogWrapper(trackStoreUrl, "handle track", err)
+						return
+					}
+				})
+				return nil
+			})
+			if releaseErr != nil {
+				app.errorLogWrapper(releaseStoreUrl, "handle release tracks", releaseErr)
+				os.Remove(cover)
 				app.cleanup(releaseDir)
 				return
 			}
-
-			if err := app.handleCoverFile(cover); err != nil {
-				app.errorLogWrapper(trackStoreUrl, "handle cover file", err)
-				return
-			}
+			wg.Wait()
 
 			app.cleanup(releaseDir)
+
+			if err := app.handleCoverFile(cover); err != nil {
+				app.errorLogWrapper(releaseStoreUrl, "handle cover file", err)
+				return
+			}
 		})
 		return nil
 	})
@@ -793,12 +866,10 @@ func (app *application) handleLabelLink(link *beatport.Link) {
 		app.errorLogWrapper(link.Original, "handle label releases", err)
 		return
 	}
-
-	wg.Wait()
 }
 
-func (app *application) handleArtistLink(link *beatport.Link) {
-	artist, err := app.bp.GetArtist(link.ID)
+func (app *application) handleArtistLink(inst *beatport.Beatport, link *beatport.Link) {
+	artist, err := inst.GetArtist(link.ID)
 	if err != nil {
 		app.errorLogWrapper(link.Original, "fetch artist", err)
 		return
@@ -811,31 +882,21 @@ func (app *application) handleArtistLink(link *beatport.Link) {
 	}
 
 	wg := sync.WaitGroup{}
-	var relGroup singleflight.Group[int64, *beatport.Release]
-
-	err = ForPaginated[beatport.Track](link.ID, link.Params, app.bp.GetArtistTracks, func(t beatport.Track, i int) error {
+	err = ForPaginated[beatport.Track](link.ID, link.Params, inst.GetArtistTracks, func(track beatport.Track, i int) error {
 		app.downloadWorker(&wg, func() {
-			trackStoreUrl := t.StoreUrl()
-			track, err := app.bp.GetTrack(t.ID)
+			trackStoreUrl := track.StoreUrl()
+			t, err := inst.GetTrack(track.ID)
 			if err != nil {
 				app.errorLogWrapper(trackStoreUrl, "fetch full track", err)
 				return
 			}
 
-			release, _, err := relGroup.Do(context.Background(), track.Release.ID, func(ctx context.Context) (*beatport.Release, error) {
-				release, err := app.bp.GetRelease(track.Release.ID)
-				if err != nil {
-					return nil, err
-				}
-				return release, nil
-			})
-			
+			release, err := inst.GetRelease(track.Release.ID)
 			if err != nil {
 				app.errorLogWrapper(trackStoreUrl, "fetch track release", err)
 				return
 			}
-
-			track.Release = *release
+			t.Release = *release
 
 			releaseDir, err := app.setupDownloadsDirectory(downloadsDir, release)
 			if err != nil {
@@ -851,7 +912,7 @@ func (app *application) handleArtistLink(link *beatport.Link) {
 				}
 			}
 
-			if err := app.handleTrack(track, releaseDir, cover); err != nil {
+			if err := app.handleTrack(inst, t, releaseDir, cover); err != nil {
 				app.errorLogWrapper(trackStoreUrl, "handle track", err)
 				os.Remove(cover)
 				app.cleanup(releaseDir)
