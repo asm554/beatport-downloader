@@ -82,9 +82,9 @@ func Parse(filePath string) (*AppConfig, error) {
 		return nil, err
 	}
 	config := AppConfig{
-		Quality:                   "lossless",
+		Quality:                   "medium-hls",
 		CoverSize:                 DefaultCoverSize,
-		TrackFileTemplate:         "{number}. {artists} - {name} ({mix_name})",
+		TrackFileTemplate:         "{artists} - {name} ({mix_name})",
 		ReleaseDirectoryTemplate:  "[{catalog_number}] {artists} - {name}",
 		PlaylistDirectoryTemplate: "{name} [{created_date}]",
 		ChartDirectoryTemplate:    "{name} [{published_date}]",
