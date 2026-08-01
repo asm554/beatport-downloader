@@ -58,7 +58,7 @@ func (b *Beatport) GetArtist(id int64) (*Artist, error) {
 func (b *Beatport) GetArtistTracks(id int64, page int, params string) (*Paginated[Track], error) {
 	res, err := b.fetch(
 		"GET",
-		fmt.Sprintf("/catalog/tracks/?page=%d&artist_id=%d&%s", page, id, params),
+		fmt.Sprintf("/catalog/artists/%d/tracks/?page=%d&%s", id, page, params),
 		nil,
 		"",
 	)
@@ -69,6 +69,9 @@ func (b *Beatport) GetArtistTracks(id int64, page int, params string) (*Paginate
 	var response Paginated[Track]
 	if err = json.NewDecoder(res.Body).Decode(&response); err != nil {
 		return nil, err
+	}
+	for i := range response.Results {
+		response.Results[i].Store = b.store
 	}
 	return &response, nil
 }

@@ -14,10 +14,10 @@ Setup
      *Don't forget to set the execute permission on unix systems, e.g., chmod +x beatportdl-darwin-arm64*
 
 2. Run beatportdl (e.g. `./beatportdl-darwin-arm64`), then specify the:
-   - Beatport username
-   - Beatport password
    - Downloads directory
    - Audio quality
+
+   If no valid token is cached, the CLI opens a browser for OAuth login.
 
 3. OPTIONAL: Customize a config file. Create a new config file by running:
 ```shell
@@ -28,9 +28,12 @@ This will create a new `beatportdl-config.yml` file. You can put the following o
 ---
 | Option                        | Default Value                             | Type       | Description                                                                                                                                                                               |
 |-------------------------------|-------------------------------------------|------------|-------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
-| `username`                    |                                           | String     | Beatport username                                                                                                                                                                         |
-| `password`                    |                                           | String     | Beatport password                                                                                                                                                                         |
-| `quality`                     | lossless                                  | String     | Download quality *(medium-hls, medium, high, lossless)*                                                                                                                                   |
+| `username`                    |                                           | String     | Legacy option (not required for OAuth flow)                                                                                                                                              |
+| `password`                    |                                           | String     | Legacy option (not required for OAuth flow)                                                                                                                                              |
+| `access_token`                |                                           | String     | Optional access token (if omitted, OAuth login is used)                                                                                                                                  |
+| `refresh_token`               |                                           | String     | Optional refresh token for automatic renewal                                                                                                                                              |
+| `token_expires_at`            |                                           | Integer    | Optional UNIX timestamp used with `access_token`                                                                                                                                          |
+| `quality`                     | medium-hls                                | String     | Download quality *(medium-hls, medium, high, lossless)*                                                                                                                                   |
 | `show_progress`               | true                                      | Boolean    | Enable progress bars                                                                                                                                                                      |
 | `write_error_log`             | false                                     | Boolean    | Write errors to `error.log`                                                                                                                                                               |
 | `max_download_workers`        | 15                                        | Integer    | Concurrent download jobs limit                                                                                                                                                            |
@@ -45,7 +48,7 @@ This will create a new `beatportdl-config.yml` file. You can put the following o
 | `keep_cover`                  | false                                     | Boolean    | Download cover art file (cover.jpg) to the context directory (requires `sort_by_context`)                                                                                                 |
 | `fix_tags`                    | true                                      | Boolean    | Enable tag writing capabilities                                                                                                                                                           |
 | `tag_mappings`                | *Listed below*                            | String Map | Custom tag mappings                                                                                                                                                                       |
-| `track_file_template`         | {number}. {artists} - {name} ({mix_name}) | String     | Track filename template                                                                                                                                                                   |
+| `track_file_template`         | {artists} - {name} ({mix_name})           | String     | Track filename template                                                                                                                                                                   |
 | `release_directory_template`  | [{catalog_number}] {artists} - {name}     | String     | Release directory template                                                                                                                                                                |
 | `playlist_directory_template` | {name} [{created_date}]                   | String     | Playlist directory template                                                                                                                                                               |
 | `chart_directory_template`    | {name} [{published_date}]                 | String     | Chart directory template                                                                                                                                                                  |
@@ -57,8 +60,7 @@ This will create a new `beatportdl-config.yml` file. You can put the following o
 | `key_system`                  | standard-short                            | String     | Music key system used in filenames and tags                                                                                                                                               |
 | `proxy`                       |                                           | String     | Proxy URL                                                                                                                                                                                 |
 
-If the Beatport credentials are correct, you should also see the file `beatportdl-credentials.json` appear in the BeatportDL directory.
-*If you accidentally entered an incorrect password and got an error, you can always manually edit the config file*
+After a successful OAuth login, `beatportdl-credentials.json` is created in the BeatportDL directory and reused automatically.
 
 Download quality options, per Beatport/Beatsource subscription type:
 
@@ -160,6 +162,33 @@ By default, search returns the results from beatport, if you want to search on b
 ```shell
 ./beatportdl file.txt file2.txt
 ```
+
+Simple Web UI (local)
+---
+
+If you prefer a basic frontend, run:
+```shell
+go run ./cmd/beatportdl-web
+```
+
+Then open:
+```text
+http://127.0.0.1:18080
+```
+
+The UI executes the CLI binary from `./bin` with `-q` and your input lines as arguments.
+
+OAuth in Web UI:
+1. Enter URL(s)
+2. Click `Weiter`
+3. Click `OAuth Login`
+4. After browser login, token is filled automatically, then click `Run starten`
+
+If you run the web UI on a different host/port, set:
+```shell
+BEATPORTDL_WEB_BASE_URL="http://127.0.0.1:18080" go run ./cmd/beatportdl-web
+```
+The callback is `<BEATPORTDL_WEB_BASE_URL>/oauth/callback`.
 
 URL types that are currently supported: **Tracks, Releases, Playlists, Charts, Labels, Artists**
 

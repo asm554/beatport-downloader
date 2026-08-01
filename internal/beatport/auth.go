@@ -1,29 +1,35 @@
 package beatport
 
 import (
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"hash/fnv"
+	"io"
+	"math/big"
+	"net/http"
 	"net/url"
 	"os"
+	"os/exec"
 	"path"
+	"runtime"
+	"strings"
 	"sync"
 	"time"
 )
 
 const (
-	clientId      = "ryZ8LuyQVPqbK2mBX2Hwt4qSMtnWuTYSqBPO92yQ"
+	webClientId   = "eHToND3lsv1Xdpa645DdF4wwBUceBniuKPT2dUB1"
 	tokenEndpoint = "/auth/o/token/"
-	authEndpoint  = "/auth/o/authorize/?client_id=" + clientId + "&response_type=code"
-	loginEndpoint = "/auth/login/"
 )
 
 var (
-	ErrInvalidAuthorizationCode = errors.New("invalid authorization code")
-	ErrInvalidSessionCookie     = errors.New("invalid session cookie")
-	ErrLoginIDMismatch          = errors.New("login id does not match")
+	ErrLoginIDMismatch = errors.New("login id does not match")
+	ErrTokenExpired    = errors.New("access token expired; copy a fresh bearer token and restart BeatportDL")
 )
 
 type Auth struct {
@@ -31,6 +37,7 @@ type Auth struct {
 	password  string
 	tokenPair *tokenPair
 	cacheFile string
+	clientID  string
 	mutex     sync.RWMutex
 }
 
@@ -49,7 +56,41 @@ func NewAuth(username, password, cacheFile string) *Auth {
 		username:  username,
 		password:  password,
 		cacheFile: cacheFile,
+		clientID:  webClientId,
 	}
+}
+
+func (a *Auth) SetTokenPair(accessToken, refreshToken string, tokenExpiresAt int64) {
+	now := time.Now().Unix()
+	expiresIn := int64(600)
+	if tokenExpiresAt > now+30 {
+		expiresIn = tokenExpiresAt - now
+	} else if jwtExpiresAt, ok := accessTokenExpiry(accessToken); ok {
+		expiresIn = jwtExpiresAt - now
+		if expiresIn < 0 {
+			expiresIn = 0
+		}
+	}
+
+	a.mutex.Lock()
+	a.tokenPair = &tokenPair{
+		AccessToken:  accessToken,
+		RefreshToken: refreshToken,
+		ExpiresIn:    expiresIn,
+		TokenType:    "Bearer",
+		LoginID:      a.loginId(),
+		IssuedAt:     now,
+	}
+	a.mutex.Unlock()
+}
+
+func (a *Auth) AccessToken() string {
+	a.mutex.RLock()
+	defer a.mutex.RUnlock()
+	if a.tokenPair == nil {
+		return ""
+	}
+	return a.tokenPair.AccessToken
 }
 
 func (a *Auth) LoadCache() error {
@@ -67,19 +108,22 @@ func (a *Auth) LoadCache() error {
 		return ErrLoginIDMismatch
 	}
 
+	a.mutex.Lock()
 	a.tokenPair = &loadedToken
-
+	a.mutex.Unlock()
 	return nil
 }
 
 func (a *Auth) WriteCache() error {
-	data, err := json.MarshalIndent(a.tokenPair, "", " ")
+	a.mutex.RLock()
+	token := *a.tokenPair
+	a.mutex.RUnlock()
+	data, err := json.MarshalIndent(&token, "", " ")
 	if err != nil {
 		return fmt.Errorf("failed to marshal tokenPair: %w", err)
 	}
 
-	err = os.MkdirAll(path.Dir(a.cacheFile), 0700)
-	if err != nil {
+	if err := os.MkdirAll(path.Dir(a.cacheFile), 0700); err != nil {
 		return fmt.Errorf("could not create folder for cache file: %w", err)
 	}
 
@@ -91,50 +135,67 @@ func (a *Auth) WriteCache() error {
 }
 
 func (a *Auth) Check(inst *Beatport) error {
+	if a.tokenPair == nil {
+		return a.Init(inst)
+	}
+
 	currentTime := time.Now().Unix()
 	a.mutex.RLock()
 	tokenExpirationTime := a.tokenPair.IssuedAt + a.tokenPair.ExpiresIn
 	a.mutex.RUnlock()
-	if currentTime+300 >= tokenExpirationTime {
-		a.mutex.Lock()
-		fmt.Println("Refreshing token")
-		if _, err := a.refresh(inst); err != nil {
-			if err = a.Init(inst); err != nil {
-				a.mutex.Unlock()
-				return fmt.Errorf("invalid token and authorization error: %w", err)
-			}
-		}
-		a.mutex.Unlock()
+
+	if currentTime+30 < tokenExpirationTime {
+		return nil
+	}
+
+	if !a.CanReauthorize() {
+		return ErrTokenExpired
+	}
+	fmt.Println("Refreshing token")
+	if _, err := a.refresh(inst); err != nil {
+		return fmt.Errorf("refresh access token: %w", err)
 	}
 	return nil
 }
 
 func (a *Auth) Invalidate() {
 	a.mutex.Lock()
-	a.tokenPair.IssuedAt = 0
+	if a.tokenPair != nil {
+		a.tokenPair.IssuedAt = 0
+	}
 	a.mutex.Unlock()
 }
 
+func (a *Auth) CanReauthorize() bool {
+	a.mutex.RLock()
+	defer a.mutex.RUnlock()
+	return a.tokenPair != nil && a.tokenPair.RefreshToken != ""
+}
+
 func (a *Auth) Init(inst *Beatport) error {
-	fmt.Println("Logging in")
-	sessionId, err := a.login(inst)
-	if err != nil {
-		return fmt.Errorf("login: %v", err)
+	return a.authorizeViaBrowser(inst)
+}
+
+func (a *Auth) EnsureValidToken(inst *Beatport) error {
+	if a.tokenPair == nil {
+		if err := a.LoadCache(); err != nil {
+			if err := a.Init(inst); err != nil {
+				return err
+			}
+			return nil
+		}
 	}
-	authorizationCode, err := a.authorize(inst, sessionId)
-	if err != nil {
-		return fmt.Errorf("authorize: %v", err)
-	}
-	if err := a.issue(inst, authorizationCode); err != nil {
-		return fmt.Errorf("issue token: %v", err)
-	}
-	return nil
+	return a.Check(inst)
 }
 
 func (a *Auth) refresh(inst *Beatport) (*tokenPair, error) {
+	a.mutex.RLock()
+	refreshToken := a.tokenPair.RefreshToken
+	loginID := a.tokenPair.LoginID
+	a.mutex.RUnlock()
 	payload := map[string]string{
-		"client_id":     clientId,
-		"refresh_token": a.tokenPair.RefreshToken,
+		"client_id":     webClientId,
+		"refresh_token": refreshToken,
 		"grant_type":    "refresh_token",
 	}
 
@@ -143,14 +204,17 @@ func (a *Auth) refresh(inst *Beatport) (*tokenPair, error) {
 		return nil, err
 	}
 	defer res.Body.Close()
+
 	response := &tokenPair{}
 	if err = json.NewDecoder(res.Body).Decode(response); err != nil {
 		return nil, err
 	}
-	loginId := a.tokenPair.LoginID
+
+	a.mutex.Lock()
 	a.tokenPair = response
 	a.tokenPair.IssuedAt = time.Now().Unix()
-	a.tokenPair.LoginID = loginId
+	a.tokenPair.LoginID = loginID
+	a.mutex.Unlock()
 	if err = a.WriteCache(); err != nil {
 		return nil, err
 	}
@@ -158,86 +222,186 @@ func (a *Auth) refresh(inst *Beatport) (*tokenPair, error) {
 	return response, nil
 }
 
-func (a *Auth) issue(inst *Beatport, code string) error {
-	payload := map[string]string{
-		"client_id": clientId,
+func accessTokenExpiry(accessToken string) (int64, bool) {
+	parts := strings.Split(accessToken, ".")
+	if len(parts) != 3 {
+		return 0, false
 	}
-
-	if code != "" {
-		payload["grant_type"] = "authorization_code"
-		payload["code"] = code
-	} else {
-		payload["grant_type"] = "password"
-		payload["username"] = a.username
-		payload["password"] = a.password
-	}
-
-	res, err := inst.fetch("POST", tokenEndpoint, payload, "application/x-www-form-urlencoded")
+	payload, err := base64.RawURLEncoding.DecodeString(parts[1])
 	if err != nil {
-		return err
+		return 0, false
 	}
-	defer res.Body.Close()
-	response := &tokenPair{}
-	if err = json.NewDecoder(res.Body).Decode(response); err != nil {
-		return err
+	var claims struct {
+		ExpiresAt int64 `json:"exp"`
 	}
-	a.tokenPair = response
-	a.tokenPair.IssuedAt = time.Now().Unix()
-	a.tokenPair.LoginID = a.loginId()
-	err = a.WriteCache()
-	if err != nil {
-		return err
+	if err := json.Unmarshal(payload, &claims); err != nil || claims.ExpiresAt == 0 {
+		return 0, false
 	}
-
-	return nil
-}
-
-func (a *Auth) authorize(inst *Beatport, sessionId string) (string, error) {
-	inst.headers["cookie"] = fmt.Sprintf("sessionid=%s", sessionId)
-	res, err := inst.fetch("GET", authEndpoint, nil, "")
-	delete(inst.headers, "cookie")
-	if err != nil {
-		return "", err
-	}
-
-	redirectUrl := res.Header.Get("Location")
-	parsedUrl, err := url.Parse(redirectUrl)
-	if err != nil {
-		return "", err
-	}
-
-	query, _ := url.ParseQuery(parsedUrl.RawQuery)
-	code := query.Get("code")
-	if code != "" {
-		return code, nil
-	}
-
-	return "", ErrInvalidAuthorizationCode
-}
-
-func (a *Auth) login(inst *Beatport) (string, error) {
-	payload := map[string]string{
-		"username": a.username,
-		"password": a.password,
-	}
-
-	res, err := inst.fetch("POST", loginEndpoint, payload, "application/json")
-	if err != nil {
-		return "", err
-	}
-	cookies := res.Cookies()
-	for _, cookie := range cookies {
-		if cookie.Name == "sessionid" {
-			return cookie.Value, nil
-		}
-	}
-	return "", ErrInvalidSessionCookie
+	return claims.ExpiresAt, true
 }
 
 func (a *Auth) loginId() string {
+	if a.username == "" && a.password == "" {
+		return "config-token"
+	}
+
 	hash := fnv.New64a()
 	data := fmt.Sprintf("%s:%s", a.username, a.password)
 	hash.Write([]byte(data))
 	hashBytes := hash.Sum(nil)
 	return hex.EncodeToString(hashBytes)
+}
+
+func (a *Auth) authorizeViaBrowser(inst *Beatport) error {
+	fmt.Println("Opening browser for Beatport login...")
+
+	verifier, err := randomString(64)
+	if err != nil {
+		return err
+	}
+	state, err := randomString(32)
+	if err != nil {
+		return err
+	}
+
+	// Beatport only accepts their own post-message endpoint as redirect_uri.
+	redirectURI := "https://api.beatport.com/v4/auth/o/post-message/?target=https://api.beatport.com"
+
+	authURL := &url.URL{
+		Scheme: "https",
+		Host:   "api.beatport.com",
+		Path:   "/v4/auth/o/authorize/",
+	}
+	params := authURL.Query()
+	params.Set("client_id", webClientId)
+	params.Set("response_type", "code")
+	params.Set("redirect_uri", redirectURI)
+	params.Set("code_challenge", pkceChallenge(verifier))
+	params.Set("code_challenge_method", "S256")
+	params.Set("state", state)
+	authURL.RawQuery = params.Encode()
+
+	if err := openBrowser(authURL.String()); err != nil {
+		fmt.Println("Could not open browser automatically. Open this URL manually:")
+		fmt.Println(authURL.String())
+	}
+
+	fmt.Println("")
+	fmt.Println("After logging in, your browser will show a page at:")
+	fmt.Println("  https://api.beatport.com/v4/auth/o/post-message/?code=...")
+	fmt.Println("")
+	fmt.Println("Copy the full URL from the browser address bar and paste it here:")
+	fmt.Print("> ")
+
+	var rawInput string
+	if _, scanErr := fmt.Scanln(&rawInput); scanErr != nil || rawInput == "" {
+		return errors.New("no URL entered")
+	}
+
+	parsed, parseErr := url.Parse(rawInput)
+	if parseErr != nil {
+		return fmt.Errorf("could not parse pasted URL: %w", parseErr)
+	}
+	code := parsed.Query().Get("code")
+	if code == "" {
+		return errors.New("no code found in pasted URL — make sure to copy the full URL after login")
+	}
+
+	return a.exchangeAuthorizationCode(inst, code, verifier, redirectURI)
+}
+
+func (a *Auth) exchangeAuthorizationCode(inst *Beatport, code, verifier, redirectURI string) error {
+	values := url.Values{}
+	values.Set("grant_type", "authorization_code")
+	values.Set("client_id", webClientId)
+	values.Set("code", code)
+	values.Set("code_verifier", verifier)
+	values.Set("redirect_uri", redirectURI)
+
+	endpoints := []string{
+		"https://account.beatport.com/o/token/",
+		inst.baseURL() + tokenEndpoint,
+	}
+	var lastErr error
+	for _, endpoint := range endpoints {
+		req, err := http.NewRequest("POST", endpoint, strings.NewReader(values.Encode()))
+		if err != nil {
+			lastErr = err
+			continue
+		}
+
+		for key, value := range inst.headers {
+			req.Header.Set(key, value)
+		}
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+
+		res, err := inst.client.Do(req)
+		if err != nil {
+			lastErr = err
+			continue
+		}
+
+		body, _ := io.ReadAll(res.Body)
+		_ = res.Body.Close()
+		if res.StatusCode < 200 || res.StatusCode >= 300 {
+			lastErr = fmt.Errorf("oauth token exchange failed (%d): %s", res.StatusCode, strings.TrimSpace(string(body)))
+			continue
+		}
+
+		response := &tokenPair{}
+		if err := json.Unmarshal(body, response); err != nil {
+			lastErr = err
+			continue
+		}
+		if response.AccessToken == "" {
+			lastErr = errors.New("oauth token exchange returned empty access token")
+			continue
+		}
+
+		a.mutex.Lock()
+		a.tokenPair = response
+		a.tokenPair.IssuedAt = time.Now().Unix()
+		a.tokenPair.LoginID = a.loginId()
+		a.mutex.Unlock()
+
+		return a.WriteCache()
+	}
+
+	if lastErr == nil {
+		lastErr = errors.New("oauth token exchange failed")
+	}
+	return lastErr
+}
+
+func randomString(length int) (string, error) {
+	const chars = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-._~"
+	var sb strings.Builder
+	sb.Grow(length)
+	max := big.NewInt(int64(len(chars)))
+	for i := 0; i < length; i++ {
+		n, err := rand.Int(rand.Reader, max)
+		if err != nil {
+			return "", err
+		}
+		sb.WriteByte(chars[n.Int64()])
+	}
+	return sb.String(), nil
+}
+
+func pkceChallenge(verifier string) string {
+	sum := sha256.Sum256([]byte(verifier))
+	return base64.RawURLEncoding.EncodeToString(sum[:])
+}
+
+func openBrowser(targetURL string) error {
+	var cmd *exec.Cmd
+	switch runtime.GOOS {
+	case "darwin":
+		cmd = exec.Command("open", targetURL)
+	case "windows":
+		cmd = exec.Command("rundll32", "url.dll,FileProtocolHandler", targetURL)
+	default:
+		cmd = exec.Command("xdg-open", targetURL)
+	}
+	return cmd.Start()
 }
