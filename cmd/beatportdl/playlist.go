@@ -7,7 +7,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"regexp"
 	"runtime"
 	"sort"
 	"strconv"
@@ -17,13 +16,10 @@ import (
 	"github.com/fatih/color"
 	"github.com/vbauerster/mpb/v8"
 	"unspok3n/beatportdl/internal/beatport"
+	"unspok3n/beatportdl/internal/tracklist"
 )
 
-type trackListEntry struct {
-	Original string
-	Artist   string
-	Title    string
-}
+type trackListEntry = tracklist.Entry
 
 type playlistMatch struct {
 	Entry trackListEntry
@@ -31,22 +27,8 @@ type playlistMatch struct {
 	Score int
 }
 
-var trackListPrefixRE = regexp.MustCompile(`^\s*(?:\[[^]]+\]\([^)]+\)\s*)?(.+?)\s+[\-–—]\s+(.+?)\s*$`)
-
 func parseTrackListLine(line string) (trackListEntry, bool) {
-	line = strings.TrimSpace(line)
-	if line == "" {
-		return trackListEntry{}, false
-	}
-	matches := trackListPrefixRE.FindStringSubmatch(line)
-	if len(matches) != 3 {
-		return trackListEntry{}, false
-	}
-	return trackListEntry{
-		Original: line,
-		Artist:   strings.TrimSpace(matches[1]),
-		Title:    strings.TrimSpace(matches[2]),
-	}, true
+	return tracklist.ParseLine(line)
 }
 
 func readTrackList(path string) ([]trackListEntry, error) {
@@ -484,7 +466,40 @@ func (app *application) trackListDownloadWizard(defaultFile, downloadName string
 	return nil
 }
 
+// lookupEntry searches Beatport for a single entry and returns the candidates
+// that actually share an artist with it, best match first. The query is
+// returned as well so callers can report what was searched for.
+func (app *application) lookupEntry(entry trackListEntry) ([]playlistMatch, string, error) {
+	query := entry.Artist + " " + entry.Title
+	results, err := app.searchWithTokenRefresh(query)
+	if err != nil {
+		return nil, query, err
+	}
+	tracks := results.Tracks
+	refined, refinedErr := app.findTracksWithTokenRefresh(firstArtistName(entry.Artist), baseTrackTitle(entry.Title))
+	if refinedErr == nil {
+		tracks = mergeTracks(refined.Results, tracks)
+	}
+
+	ranked := make([]playlistMatch, 0, len(tracks))
+	for _, match := range rankedTracks(entry, tracks) {
+		if hasArtistMatch(entry, match.Track) {
+			ranked = append(ranked, match)
+		}
+	}
+	return ranked, query, nil
+}
+
 func (app *application) resolvePlaylistEntries(entries []trackListEntry) []playlistMatch {
+	// YouTube DJ sets list tracks either way round. Guessing wrong makes
+	// hasArtistMatch reject every candidate, so the whole list resolves to
+	// zero hits; work out the layout once before searching.
+	orientation := tracklist.DetectOrientation(entries)
+	if orientation == tracklist.TitleArtist {
+		fmt.Printf("Tracklisten-Format erkannt: %s (Artist und Titel werden getauscht)\n", orientation)
+	}
+	entries = tracklist.Apply(entries, orientation)
+
 	resolved := make([]playlistMatch, 0, len(entries))
 	for i, entry := range entries {
 		fmt.Printf("[%d/%d] Suche: %s - %s\n", i+1, len(entries), entry.Artist, entry.Title)
@@ -493,25 +508,26 @@ func (app *application) resolvePlaylistEntries(entries []trackListEntry) []playl
 			continue
 		}
 
-		results, err := app.searchWithTokenRefresh(entry.Artist + " " + entry.Title)
+		ranked, query, err := app.lookupEntry(entry)
 		if err != nil {
-			fmt.Printf("  → Suche fehlgeschlagen: %v\n", err)
+			fmt.Printf("  → Suche fehlgeschlagen (%q): %v\n", query, err)
 			continue
 		}
-		tracks := results.Tracks
-		refined, refinedErr := app.findTracksWithTokenRefresh(firstArtistName(entry.Artist), baseTrackTitle(entry.Title))
-		if refinedErr == nil {
-			tracks = mergeTracks(refined.Results, tracks)
-		}
-		rankedAll := rankedTracks(entry, tracks)
-		ranked := make([]playlistMatch, 0, len(rankedAll))
-		for _, match := range rankedAll {
-			if hasArtistMatch(entry, match.Track) {
-				ranked = append(ranked, match)
+
+		// A mixed list, or a detection that came out wrong, shows up as a
+		// single entry with no artist match at all. Retry it the other way
+		// round before giving up.
+		if len(ranked) == 0 {
+			swapped := tracklist.Swap(entry)
+			swappedRanked, swappedQuery, swappedErr := app.lookupEntry(swapped)
+			if swappedErr == nil && len(swappedRanked) > 0 {
+				fmt.Printf("  ↔ Treffer erst mit vertauschtem Artist/Titel: %s - %s\n", swapped.Artist, swapped.Title)
+				ranked, query = swappedRanked, swappedQuery
 			}
 		}
+
 		if len(ranked) == 0 {
-			fmt.Println("  → kein Beatport-Treffer")
+			fmt.Printf("  → kein Beatport-Treffer (gesucht: %q)\n", query)
 			continue
 		}
 
