@@ -1,0 +1,983 @@
+<!doctype html>
+<html lang="de">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <title>BeatportDL</title>
+  <style>
+    :root {
+      --bg: #080b09;
+      --surface: #111613;
+      --surface-raised: #171d19;
+      --surface-soft: #1d2520;
+      --text: #f3f7f4;
+      --text-muted: #a8b3ac;
+      --text-subtle: #77837b;
+      --border: #2b342e;
+      --border-strong: #435148;
+      --accent: #30e878;
+      --accent-hover: #58ef91;
+      --accent-ink: #041208;
+      --warning: #f5bd4f;
+      --danger: #ff7474;
+      --success: #60e990;
+      --focus: #8df5b3;
+      --radius-sm: 10px;
+      --radius-md: 16px;
+      --radius-lg: 24px;
+      --space-1: 4px;
+      --space-2: 8px;
+      --space-3: 12px;
+      --space-4: 16px;
+      --space-5: 24px;
+      --space-6: 32px;
+      --space-7: 48px;
+      font-family: "Avenir Next", Avenir, Inter, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+    }
+
+    * { box-sizing: border-box; }
+
+    html { background: var(--bg); }
+
+    body {
+      min-width: 320px;
+      min-height: 100dvh;
+      margin: 0;
+      color: var(--text);
+      background: var(--bg);
+      font-size: 16px;
+      line-height: 1.55;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    button, input, textarea { font: inherit; }
+    button { touch-action: manipulation; }
+
+    button:focus-visible,
+    input:focus-visible,
+    textarea:focus-visible,
+    summary:focus-visible {
+      outline: 3px solid var(--focus);
+      outline-offset: 3px;
+    }
+
+    .skip-link {
+      position: absolute;
+      width: 1px;
+      height: 1px;
+      margin: -1px;
+      overflow: hidden;
+      clip: rect(0 0 0 0);
+      clip-path: inset(50%);
+      white-space: nowrap;
+      padding: 0;
+      border: 0;
+    }
+
+    .skip-link:focus {
+      position: fixed;
+      top: var(--space-3);
+      left: var(--space-3);
+      z-index: 100;
+      width: auto;
+      height: auto;
+      margin: 0;
+      overflow: visible;
+      clip: auto;
+      clip-path: none;
+      white-space: normal;
+      border-radius: var(--radius-sm);
+      padding: var(--space-3) var(--space-4);
+      color: var(--accent-ink);
+      background: var(--accent);
+      font-weight: 750;
+    }
+
+    .app-shell {
+      width: min(100% - 32px, 880px);
+      margin-inline: auto;
+      padding-block: var(--space-6) var(--space-7);
+    }
+
+    .topbar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: var(--space-4);
+      margin-bottom: var(--space-7);
+    }
+
+    .brand {
+      display: inline-flex;
+      align-items: center;
+      gap: var(--space-3);
+      min-width: 0;
+    }
+
+    .brand-mark {
+      display: grid;
+      width: 42px;
+      height: 42px;
+      flex: 0 0 auto;
+      place-items: center;
+      border: 1px solid #287b4a;
+      border-radius: 12px;
+      color: var(--accent);
+      background: #102619;
+    }
+
+    .brand-name {
+      font-size: 1.05rem;
+      font-weight: 780;
+      letter-spacing: -0.02em;
+    }
+
+    .local-badge {
+      display: inline-flex;
+      align-items: center;
+      gap: var(--space-2);
+      min-height: 32px;
+      border: 1px solid var(--border);
+      border-radius: 999px;
+      padding: 5px 11px;
+      color: var(--text-muted);
+      background: var(--surface);
+      font-size: 0.78rem;
+      font-weight: 650;
+      white-space: nowrap;
+    }
+
+    .status-dot {
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      background: var(--success);
+    }
+
+    .hero { margin-bottom: var(--space-6); }
+
+    .eyebrow {
+      margin: 0 0 var(--space-2);
+      color: var(--accent);
+      font-size: 0.78rem;
+      font-weight: 800;
+      letter-spacing: 0.12em;
+      text-transform: uppercase;
+    }
+
+    h1 {
+      max-width: 700px;
+      margin: 0;
+      font-size: clamp(2rem, 6vw, 3.65rem);
+      line-height: 1.05;
+      letter-spacing: -0.055em;
+    }
+
+    .lede {
+      max-width: 650px;
+      margin: var(--space-4) 0 0;
+      color: var(--text-muted);
+      font-size: clamp(1rem, 2vw, 1.12rem);
+    }
+
+    .stepper {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: var(--space-2);
+      margin: 0 0 var(--space-4);
+      padding: 0;
+      list-style: none;
+    }
+
+    .stepper li {
+      display: flex;
+      align-items: center;
+      gap: var(--space-2);
+      min-width: 0;
+      color: var(--text-subtle);
+      font-size: 0.82rem;
+      font-weight: 680;
+    }
+
+    .stepper li::before {
+      width: 8px;
+      height: 8px;
+      flex: 0 0 auto;
+      border-radius: 50%;
+      background: var(--border-strong);
+      content: "";
+    }
+
+    .stepper li.active { color: var(--text); }
+    .stepper li.active::before { background: var(--accent); }
+    .stepper li.done { color: var(--text-muted); }
+    .stepper li.done::before { background: var(--success); }
+
+    .card {
+      border: 1px solid var(--border);
+      border-radius: var(--radius-lg);
+      background: var(--surface);
+    }
+
+    .card-body { padding: clamp(20px, 5vw, 38px); }
+
+    .section-heading {
+      display: flex;
+      align-items: flex-start;
+      justify-content: space-between;
+      gap: var(--space-4);
+      margin-bottom: var(--space-5);
+    }
+
+    h2 {
+      margin: 0;
+      font-size: clamp(1.35rem, 3vw, 1.75rem);
+      line-height: 1.2;
+      letter-spacing: -0.03em;
+    }
+
+    .section-copy {
+      margin: var(--space-2) 0 0;
+      color: var(--text-muted);
+      font-size: 0.94rem;
+    }
+
+    .mode-switch {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: var(--space-2);
+      margin-bottom: var(--space-5);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: var(--space-1);
+      background: #0d110f;
+    }
+
+    .mode-option { position: relative; }
+    .mode-option input { position: absolute; opacity: 0; pointer-events: none; }
+
+    .mode-option label {
+      display: flex;
+      min-height: 48px;
+      align-items: center;
+      justify-content: center;
+      gap: var(--space-2);
+      border-radius: var(--radius-sm);
+      padding: var(--space-2) var(--space-3);
+      color: var(--text-muted);
+      cursor: pointer;
+      font-weight: 720;
+      transition: color 180ms ease, background-color 180ms ease;
+    }
+
+    .mode-option input:checked + label {
+      color: var(--text);
+      background: var(--surface-soft);
+    }
+
+    .mode-option input:focus-visible + label {
+      outline: 3px solid var(--focus);
+      outline-offset: 3px;
+    }
+
+    .icon {
+      width: 20px;
+      height: 20px;
+      flex: 0 0 auto;
+      stroke-width: 1.8;
+    }
+
+    .field { margin-top: var(--space-5); }
+
+    .field-label {
+      display: block;
+      margin-bottom: var(--space-2);
+      font-size: 0.9rem;
+      font-weight: 730;
+    }
+
+    .helper {
+      margin: var(--space-2) 0 0;
+      color: var(--text-subtle);
+      font-size: 0.82rem;
+    }
+
+    .field-error {
+      min-height: 1.25rem;
+      margin: var(--space-2) 0 0;
+      color: var(--danger);
+      font-size: 0.84rem;
+      font-weight: 650;
+    }
+
+    input[type="url"],
+    input[type="password"],
+    input[type="text"],
+    textarea {
+      width: 100%;
+      min-height: 50px;
+      border: 1px solid var(--border-strong);
+      border-radius: var(--radius-sm);
+      padding: 13px 14px;
+      color: var(--text);
+      background: #0c100e;
+      caret-color: var(--accent);
+      transition: border-color 180ms ease, background-color 180ms ease;
+    }
+
+    input::placeholder, textarea::placeholder { color: #657068; }
+    input:hover, textarea:hover { border-color: #5b6b61; }
+    input:focus, textarea:focus { border-color: var(--accent); background: #0e1410; }
+
+    textarea {
+      min-height: 210px;
+      resize: vertical;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      font-size: 0.88rem;
+      line-height: 1.55;
+    }
+
+    .quality-grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: var(--space-3);
+    }
+
+    .quality-option { position: relative; }
+    .quality-option input { position: absolute; opacity: 0; pointer-events: none; }
+
+    .quality-option label {
+      display: block;
+      min-height: 100%;
+      border: 1px solid var(--border);
+      border-radius: var(--radius-md);
+      padding: var(--space-4);
+      cursor: pointer;
+      background: var(--surface-raised);
+      transition: border-color 180ms ease, background-color 180ms ease;
+    }
+
+    .quality-option label:hover { border-color: var(--border-strong); }
+    .quality-option input:checked + label { border-color: var(--accent); background: #102619; }
+    .quality-option input:focus-visible + label { outline: 3px solid var(--focus); outline-offset: 3px; }
+
+    .quality-title {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: var(--space-2);
+      font-size: 0.93rem;
+      font-weight: 760;
+    }
+
+    .quality-meta {
+      display: block;
+      margin-top: var(--space-1);
+      color: var(--text-muted);
+      font-size: 0.78rem;
+    }
+
+    .recommended {
+      border-radius: 999px;
+      padding: 3px 7px;
+      color: var(--accent);
+      background: #173d25;
+      font-size: 0.66rem;
+      font-weight: 800;
+      letter-spacing: 0.03em;
+      text-transform: uppercase;
+    }
+
+    .restricted { color: var(--warning); font-size: 0.72rem; }
+
+    .actions {
+      display: flex;
+      align-items: center;
+      justify-content: flex-end;
+      gap: var(--space-3);
+      margin-top: var(--space-6);
+    }
+
+    .button {
+      display: inline-flex;
+      min-height: 48px;
+      align-items: center;
+      justify-content: center;
+      gap: var(--space-2);
+      border: 1px solid transparent;
+      border-radius: var(--radius-sm);
+      padding: 11px 17px;
+      cursor: pointer;
+      font-weight: 760;
+      transition: color 180ms ease, background-color 180ms ease, border-color 180ms ease, opacity 180ms ease;
+    }
+
+    .button-primary { color: var(--accent-ink); background: var(--accent); }
+    .button-primary:hover { background: var(--accent-hover); }
+    .button-secondary { border-color: var(--border); color: var(--text); background: var(--surface-raised); }
+    .button-secondary:hover { border-color: var(--border-strong); background: var(--surface-soft); }
+    .button-ghost { color: var(--text-muted); background: transparent; }
+    .button-ghost:hover { color: var(--text); background: var(--surface-raised); }
+
+    .button:disabled {
+      cursor: not-allowed;
+      opacity: 0.45;
+    }
+
+    .token-row { position: relative; }
+    .token-row input { padding-right: 54px; }
+
+    .icon-button {
+      position: absolute;
+      top: 3px;
+      right: 3px;
+      display: grid;
+      width: 44px;
+      height: 44px;
+      place-items: center;
+      border: 0;
+      border-radius: 8px;
+      color: var(--text-muted);
+      background: transparent;
+      cursor: pointer;
+    }
+
+    .icon-button:hover { color: var(--text); background: var(--surface-soft); }
+
+    .notice {
+      display: flex;
+      align-items: flex-start;
+      gap: var(--space-3);
+      margin-top: var(--space-5);
+      border: 1px solid #36423a;
+      border-radius: var(--radius-md);
+      padding: var(--space-4);
+      color: var(--text-muted);
+      background: #0d120f;
+      font-size: 0.85rem;
+    }
+
+    .notice .icon { color: var(--accent); }
+    .notice strong { color: var(--text); }
+
+    .status-box {
+      display: flex;
+      align-items: flex-start;
+      gap: var(--space-3);
+      min-height: 48px;
+      margin-top: var(--space-5);
+      border-radius: var(--radius-sm);
+      padding: var(--space-3) var(--space-4);
+      color: var(--text-muted);
+      background: var(--surface-raised);
+    }
+
+    .status-box[hidden] { display: none; }
+    .status-box.error { border: 1px solid #7a3838; color: #ffc2c2; background: #291515; }
+    .status-box.success { border: 1px solid #24633a; color: #b9f6cd; background: #102418; }
+
+    .spinner {
+      width: 18px;
+      height: 18px;
+      flex: 0 0 auto;
+      border: 2px solid #395044;
+      border-top-color: var(--accent);
+      border-radius: 50%;
+      animation: spin 750ms linear infinite;
+    }
+
+    @keyframes spin { to { transform: rotate(360deg); } }
+
+    .progress {
+      height: 4px;
+      margin: 0;
+      overflow: hidden;
+      border-radius: 999px;
+      background: var(--surface-soft);
+    }
+
+    .progress[hidden] { display: none; }
+
+    .progress::after {
+      display: block;
+      width: 36%;
+      height: 100%;
+      border-radius: inherit;
+      background: var(--accent);
+      animation: progress 1.25s ease-in-out infinite;
+      content: "";
+    }
+
+    @keyframes progress {
+      from { transform: translateX(-110%); }
+      to { transform: translateX(310%); }
+    }
+
+    .result-header {
+      display: flex;
+      align-items: flex-start;
+      justify-content: space-between;
+      gap: var(--space-4);
+      margin-bottom: var(--space-4);
+    }
+
+    .result-meta {
+      margin: var(--space-2) 0 0;
+      color: var(--text-muted);
+      font-size: 0.86rem;
+      overflow-wrap: anywhere;
+    }
+
+    .console {
+      min-height: 240px;
+      max-height: 430px;
+      margin: 0;
+      overflow: auto;
+      border: 1px solid var(--border);
+      border-radius: var(--radius-md);
+      padding: var(--space-4);
+      color: #dbe5de;
+      background: #080a09;
+      font: 0.78rem/1.6 ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      white-space: pre-wrap;
+      word-break: break-word;
+    }
+
+    details { margin-top: var(--space-5); }
+    summary { min-height: 44px; padding: 10px 0; color: var(--text-muted); cursor: pointer; font-weight: 690; }
+    .tech-meta { margin: 0; color: var(--text-subtle); font: 0.76rem/1.5 ui-monospace, monospace; overflow-wrap: anywhere; }
+
+    .hidden { display: none !important; }
+
+    @media (max-width: 620px) {
+      .app-shell { width: min(100% - 24px, 880px); padding-top: var(--space-4); }
+      .topbar { margin-bottom: var(--space-6); }
+      .local-badge span:last-child { display: none; }
+      .quality-grid { grid-template-columns: 1fr; }
+      .actions { align-items: stretch; flex-direction: column-reverse; }
+      .actions .button { width: 100%; }
+      .section-heading, .result-header { flex-direction: column; }
+      .stepper li { font-size: 0.72rem; }
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      *, *::before, *::after { scroll-behavior: auto !important; animation-duration: 0.01ms !important; animation-iteration-count: 1 !important; transition-duration: 0.01ms !important; }
+    }
+  </style>
+</head>
+<body>
+  <a class="skip-link" href="#main">Zum Inhalt springen</a>
+  <div class="app-shell">
+    <header class="topbar">
+      <div class="brand" aria-label="BeatportDL">
+        <span class="brand-mark" aria-hidden="true">
+          <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round">
+            <path d="M4 12h2m2-5v10m4-13v16m4-11v6m4-3h-2" />
+          </svg>
+        </span>
+        <span class="brand-name">BeatportDL</span>
+      </div>
+      <div class="local-badge" title="Die Oberfläche läuft nur auf diesem Mac">
+        <span class="status-dot" aria-hidden="true"></span>
+        <span>Lokal auf diesem Mac</span>
+      </div>
+    </header>
+
+    <main id="main">
+      <section class="hero" aria-labelledby="page-title">
+        <p class="eyebrow">DJ-Set zu Tracks</p>
+        <h1 id="page-title">Trackliste rein.<br>Musik sauber raus.</h1>
+        <p class="lede">YouTube-Link oder Trackliste eingeben. BeatportDL findet automatisch die beste Version und lädt alle freigegebenen Tracks in einen eigenen Ordner.</p>
+      </section>
+
+      <ol class="stepper" aria-label="Fortschritt">
+        <li id="progress-source" class="active" aria-current="step">Quelle</li>
+        <li id="progress-access">Zugang</li>
+        <li id="progress-download">Download</li>
+      </ol>
+
+      <section id="source-step" class="card" aria-labelledby="source-title">
+        <div class="card-body">
+          <div class="section-heading">
+            <div>
+              <h2 id="source-title">Was möchtest du verarbeiten?</h2>
+              <p class="section-copy">Wähle eine Quelle. Die Suche bevorzugt Extended Mix, danach Original Mix.</p>
+            </div>
+          </div>
+
+          <div class="mode-switch" role="radiogroup" aria-label="Quellentyp">
+            <div class="mode-option">
+              <input id="mode-youtube" name="mode" type="radio" value="youtube" checked>
+              <label for="mode-youtube">
+                <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 12 10 9v6l5-3Z"/><rect x="3" y="6" width="18" height="12" rx="4"/></svg>
+                YouTube-Link
+              </label>
+            </div>
+            <div class="mode-option">
+              <input id="mode-tracklist" name="mode" type="radio" value="tracklist">
+              <label for="mode-tracklist">
+                <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 6h11M9 12h11M9 18h11"/><path d="M4 6h.01M4 12h.01M4 18h.01"/></svg>
+                Trackliste
+              </label>
+            </div>
+          </div>
+
+          <div class="field">
+            <label id="source-label" class="field-label" for="source-input">YouTube-Link</label>
+            <input id="source-input" type="url" inputmode="url" autocomplete="url" placeholder="https://www.youtube.com/watch?v=..." aria-describedby="source-helper source-error">
+            <p id="source-helper" class="helper">Die Trackliste muss mit Zeitstempeln in der Videobeschreibung stehen.</p>
+            <p id="source-error" class="field-error" role="alert"></p>
+          </div>
+
+          <fieldset class="field" style="border:0;padding:0;margin-inline:0">
+            <legend class="field-label">Audioqualität</legend>
+            <div class="quality-grid">
+              <div class="quality-option">
+                <input id="quality-hls" name="quality" type="radio" value="medium-hls" checked>
+                <label for="quality-hls">
+                  <span class="quality-title">AAC 128 <span class="recommended">Empfohlen</span></span>
+                  <span class="quality-meta">Funktioniert mit dem Browser-Token</span>
+                </label>
+              </div>
+              <div class="quality-option">
+                <input id="quality-medium" name="quality" type="radio" value="medium">
+                <label for="quality-medium">
+                  <span class="quality-title">AAC 128 direkt</span>
+                  <span class="quality-meta">Kann zusätzliche Rechte verlangen</span>
+                </label>
+              </div>
+              <div class="quality-option">
+                <input id="quality-high" name="quality" type="radio" value="high">
+                <label for="quality-high">
+                  <span class="quality-title">AAC 256 <span class="restricted">eingeschränkt</span></span>
+                  <span class="quality-meta">Professional / DJ-Integration</span>
+                </label>
+              </div>
+              <div class="quality-option">
+                <input id="quality-lossless" name="quality" type="radio" value="lossless">
+                <label for="quality-lossless">
+                  <span class="quality-title">FLAC <span class="restricted">eingeschränkt</span></span>
+                  <span class="quality-meta">Browser-Token meist nicht berechtigt</span>
+                </label>
+              </div>
+            </div>
+          </fieldset>
+
+          <div class="actions">
+            <button id="continue-button" class="button button-primary" type="button">
+              Weiter zum Zugang
+              <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg>
+            </button>
+          </div>
+        </div>
+      </section>
+
+      <section id="access-step" class="card hidden" aria-labelledby="access-title">
+        <div class="card-body">
+          <div class="section-heading">
+            <div>
+              <h2 id="access-title">Beatport-Zugang</h2>
+              <p class="section-copy">Füge den frischen Bearer-Token des aktuell angemeldeten Accounts ein.</p>
+            </div>
+          </div>
+
+          <div class="field" style="margin-top:0">
+            <label class="field-label" for="token-input">Bearer-Token</label>
+            <div class="token-row">
+              <input id="token-input" type="password" autocomplete="off" spellcheck="false" placeholder="eyJ0eXAiOi..." aria-describedby="token-helper token-error">
+              <button id="token-visibility" class="icon-button" type="button" aria-label="Token anzeigen" aria-pressed="false">
+                <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12s3.5-6 10-6 10 6 10 6-3.5 6-10 6S2 12 2 12Z"/><circle cx="12" cy="12" r="2.5"/></svg>
+              </button>
+            </div>
+            <p id="token-helper" class="helper">Der Token wird nur für diesen Durchlauf in einer temporären Konfiguration verwendet.</p>
+            <p id="token-error" class="field-error" role="alert"></p>
+          </div>
+
+          <div class="actions" style="justify-content:space-between">
+            <button id="back-button" class="button button-ghost" type="button">
+              <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 18-6-6 6-6"/></svg>
+              Zurück
+            </button>
+            <div class="actions" style="margin:0">
+              <button id="paste-token-button" class="button button-secondary" type="button">Aus Zwischenablage</button>
+              <button id="run-button" class="button button-primary" type="button">
+                Download starten
+                <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12m0 0 4-4m-4 4-4-4M5 21h14"/></svg>
+              </button>
+            </div>
+          </div>
+
+          <div class="notice">
+            <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10Z"/><path d="m9 12 2 2 4-4"/></svg>
+            <div><strong>Lokal und temporär.</strong> Die Weboberfläche sendet den Token nicht an einen fremden Server. Teile Bearer-Tokens trotzdem niemals mit anderen Personen.</div>
+          </div>
+
+          <div id="run-status" class="status-box" role="status" aria-live="polite" hidden></div>
+        </div>
+        <div id="run-progress" class="progress" aria-label="Download läuft" hidden></div>
+      </section>
+
+      <section id="result-step" class="card hidden" aria-labelledby="result-title">
+        <div class="card-body">
+          <div class="result-header">
+            <div>
+              <h2 id="result-title" tabindex="-1">Download abgeschlossen</h2>
+              <p id="result-summary" class="result-meta"></p>
+            </div>
+            <button id="new-run-button" class="button button-secondary" type="button">Neue Trackliste</button>
+          </div>
+          <pre id="output" class="console" tabindex="0" aria-label="Downloader-Ausgabe"></pre>
+          <details>
+            <summary>Technische Informationen</summary>
+            <p id="technical-meta" class="tech-meta"></p>
+          </details>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <script>
+    const sourceStep = document.getElementById("source-step");
+    const accessStep = document.getElementById("access-step");
+    const resultStep = document.getElementById("result-step");
+    let sourceInput = document.getElementById("source-input");
+    const sourceLabel = document.getElementById("source-label");
+    const sourceHelper = document.getElementById("source-helper");
+    const sourceError = document.getElementById("source-error");
+    const tokenInput = document.getElementById("token-input");
+    const tokenError = document.getElementById("token-error");
+    const runStatus = document.getElementById("run-status");
+    const runProgress = document.getElementById("run-progress");
+    const output = document.getElementById("output");
+    const resultTitle = document.getElementById("result-title");
+    const resultSummary = document.getElementById("result-summary");
+    const technicalMeta = document.getElementById("technical-meta");
+    const continueButton = document.getElementById("continue-button");
+    const backButton = document.getElementById("back-button");
+    const pasteTokenButton = document.getElementById("paste-token-button");
+    const tokenVisibility = document.getElementById("token-visibility");
+    const runButton = document.getElementById("run-button");
+    const newRunButton = document.getElementById("new-run-button");
+    const progressItems = [
+      document.getElementById("progress-source"),
+      document.getElementById("progress-access"),
+      document.getElementById("progress-download")
+    ];
+
+    let meta = {};
+
+    function selectedValue(name) {
+      const selected = document.querySelector('input[name="' + name + '"]:checked');
+      return selected ? selected.value : "";
+    }
+
+    function normalizeToken(raw) {
+      let token = (raw || "").trim();
+      if (token.toLowerCase().startsWith("authorization")) {
+        token = token.slice("authorization".length).trim();
+      }
+      if (token.toLowerCase().startsWith("bearer ")) {
+        token = token.slice(7).trim();
+      }
+      return token;
+    }
+
+    function setStep(step) {
+      sourceStep.classList.toggle("hidden", step !== 1);
+      accessStep.classList.toggle("hidden", step !== 2);
+      resultStep.classList.toggle("hidden", step !== 3);
+      progressItems.forEach(function (item, index) {
+        const itemStep = index + 1;
+        item.classList.toggle("active", itemStep === step);
+        item.classList.toggle("done", itemStep < step);
+        if (itemStep === step) item.setAttribute("aria-current", "step");
+        else item.removeAttribute("aria-current");
+      });
+    }
+
+    function configureSourceField() {
+      const mode = selectedValue("mode");
+      sourceError.textContent = "";
+      if (mode === "tracklist") {
+        const replacement = document.createElement("textarea");
+        replacement.id = "source-input";
+        replacement.placeholder = "Tim Engelhardt - U Wanna\nDavid Mackay - Rendezvous\nGudfella, Jitwam - Morning Coffee";
+        replacement.setAttribute("aria-describedby", "source-helper source-error");
+        replacement.value = sourceInput.value.startsWith("http") ? "" : sourceInput.value;
+        sourceInput.replaceWith(replacement);
+        sourceInput = replacement;
+        sourceLabel.setAttribute("for", "source-input");
+        sourceLabel.textContent = "Trackliste";
+        sourceHelper.textContent = "Eine Zeile pro Track im Format Künstler - Titel. Zeitstempel und YouTube-Links dürfen enthalten sein.";
+      } else {
+        const replacement = document.createElement("input");
+        replacement.id = "source-input";
+        replacement.type = "url";
+        replacement.inputMode = "url";
+        replacement.autocomplete = "url";
+        replacement.placeholder = "https://www.youtube.com/watch?v=...";
+        replacement.setAttribute("aria-describedby", "source-helper source-error");
+        replacement.value = sourceInput.value.startsWith("http") ? sourceInput.value : "";
+        sourceInput.replaceWith(replacement);
+        sourceInput = replacement;
+        sourceLabel.setAttribute("for", "source-input");
+        sourceLabel.textContent = "YouTube-Link";
+        sourceHelper.textContent = "Die Trackliste muss mit Zeitstempeln in der Videobeschreibung stehen.";
+      }
+      sourceInput.focus();
+    }
+
+    function validateSource() {
+      const mode = selectedValue("mode");
+      const value = sourceInput.value.trim();
+      sourceError.textContent = "";
+      if (!value) {
+        sourceError.textContent = mode === "tracklist" ? "Bitte füge mindestens einen Track ein." : "Bitte füge einen YouTube-Link ein.";
+        sourceInput.focus();
+        return false;
+      }
+      if (mode === "youtube" && !/^https?:\/\/(www\.|m\.)?(youtube\.com|youtu\.be)\//i.test(value)) {
+        sourceError.textContent = "Das sieht nicht wie ein gültiger YouTube-Link aus.";
+        sourceInput.focus();
+        return false;
+      }
+      if (mode === "tracklist" && !value.split("\n").some(function (line) { return /[-–—]/.test(line); })) {
+        sourceError.textContent = "Nutze pro Zeile das Format Künstler - Titel.";
+        sourceInput.focus();
+        return false;
+      }
+      return true;
+    }
+
+    function showRunStatus(message, kind, loading) {
+      runStatus.hidden = false;
+      runStatus.className = "status-box" + (kind ? " " + kind : "");
+      runStatus.innerHTML = "";
+      if (loading) {
+        const spinner = document.createElement("span");
+        spinner.className = "spinner";
+        spinner.setAttribute("aria-hidden", "true");
+        runStatus.appendChild(spinner);
+      }
+      const text = document.createElement("span");
+      text.textContent = message;
+      runStatus.appendChild(text);
+    }
+
+    function setBusy(busy) {
+      runButton.disabled = busy;
+      backButton.disabled = busy;
+      pasteTokenButton.disabled = busy;
+      runProgress.hidden = !busy;
+      runButton.firstChild.textContent = busy ? " Download läuft " : " Download starten ";
+    }
+
+    document.querySelectorAll('input[name="mode"]').forEach(function (radio) {
+      radio.addEventListener("change", configureSourceField);
+    });
+
+    continueButton.addEventListener("click", function () {
+      if (!validateSource()) return;
+      setStep(2);
+      window.scrollTo({ top: 0, behavior: "smooth" });
+      tokenInput.focus();
+    });
+
+    backButton.addEventListener("click", function () {
+      tokenError.textContent = "";
+      runStatus.hidden = true;
+      setStep(1);
+      sourceInput.focus();
+    });
+
+    pasteTokenButton.addEventListener("click", async function () {
+      tokenError.textContent = "";
+      try {
+        tokenInput.value = normalizeToken(await navigator.clipboard.readText());
+        if (!tokenInput.value) throw new Error("Zwischenablage ist leer");
+        tokenInput.focus();
+      } catch (error) {
+        tokenError.textContent = "Zwischenablage konnte nicht gelesen werden. Füge den Token mit Cmd+V ein.";
+      }
+    });
+
+    tokenVisibility.addEventListener("click", function () {
+      const visible = tokenInput.type === "text";
+      tokenInput.type = visible ? "password" : "text";
+      tokenVisibility.setAttribute("aria-pressed", String(!visible));
+      tokenVisibility.setAttribute("aria-label", visible ? "Token anzeigen" : "Token ausblenden");
+    });
+
+    runButton.addEventListener("click", async function () {
+      const accessToken = normalizeToken(tokenInput.value);
+      tokenInput.value = accessToken;
+      tokenError.textContent = "";
+      if (!accessToken || accessToken.split(".").length !== 3) {
+        tokenError.textContent = "Bitte füge den vollständigen Bearer-Token ein.";
+        tokenInput.focus();
+        return;
+      }
+
+      setBusy(true);
+      showRunStatus("Beatport wird durchsucht. Das kann bei langen Tracklisten einige Minuten dauern.", "", true);
+      try {
+        const response = await fetch("/api/run", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            input: sourceInput.value,
+            access_token: accessToken,
+            mode: selectedValue("mode"),
+            quality: selectedValue("quality")
+          })
+        });
+        const data = await response.json();
+        if (!response.ok) {
+          showRunStatus(data.error || "Der Download konnte nicht gestartet werden.", "error", false);
+          if (data.output) output.textContent = data.output;
+          return;
+        }
+
+        output.textContent = data.output || "Keine Konsolenausgabe vorhanden.";
+        const success = Boolean(data.success);
+        resultTitle.textContent = success ? "Download abgeschlossen" : "Download mit Hinweisen beendet";
+        resultSummary.textContent = success
+          ? "Die freigegebenen Tracks wurden verarbeitet. Details findest du unten."
+          : "Einige Tracks konnten nicht verarbeitet werden. Die Ausgabe zeigt Ursache und nächsten Schritt.";
+        setStep(3);
+        window.scrollTo({ top: 0, behavior: "smooth" });
+        resultTitle.focus();
+      } catch (error) {
+        showRunStatus("Die lokale Weboberfläche ist nicht erreichbar. Bitte erneut versuchen.", "error", false);
+      } finally {
+        setBusy(false);
+      }
+    });
+
+    newRunButton.addEventListener("click", function () {
+      output.textContent = "";
+      tokenInput.value = "";
+      runStatus.hidden = true;
+      setStep(1);
+      sourceInput.focus();
+      window.scrollTo({ top: 0, behavior: "smooth" });
+    });
+
+    async function loadMeta() {
+      try {
+        const response = await fetch("/api/binary");
+        meta = await response.json();
+        if (!response.ok) throw new Error(meta.error || "Konfiguration fehlt");
+        technicalMeta.textContent = "CLI: " + meta.binary + " · Config: " + meta.config + (meta.downloads_directory ? " · Downloads: " + meta.downloads_directory : "");
+      } catch (error) {
+        technicalMeta.textContent = "Technische Konfiguration konnte nicht geladen werden: " + error.message;
+        continueButton.disabled = true;
+      }
+    }
+
+    setStep(1);
+    loadMeta();
+  </script>
+</body>
+</html>

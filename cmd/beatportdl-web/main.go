@@ -3,6 +3,7 @@ package main
 import (
 	"crypto/rand"
 	"crypto/sha256"
+	_ "embed"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -27,13 +28,13 @@ const (
 	configFilename = "beatportdl-config.yml"
 	cacheFilename  = "beatportdl-credentials.json"
 
-	oauthClientID   = "eHToND3lsv1Xdpa645DdF4wwBUceBniuKPT2dUB1"
-	authorizeURL    = "https://api.beatport.com/v4/auth/o/authorize/"
+	oauthClientID    = "eHToND3lsv1Xdpa645DdF4wwBUceBniuKPT2dUB1"
+	authorizeURL     = "https://api.beatport.com/v4/auth/o/authorize/"
 	oauthRedirectURI = "https://api.beatport.com/v4/auth/o/post-message/?target=https://api.beatport.com"
-	defaultBaseURL  = "http://127.0.0.1:18080"
+	defaultBaseURL   = "http://127.0.0.1:18080"
 )
 
-const pageHTML = `<!doctype html>
+const legacyPageHTML = `<!doctype html>
 <html lang="de">
 <head>
   <meta charset="utf-8" />
@@ -417,12 +418,14 @@ const pageHTML = `<!doctype html>
 </body>
 </html>`
 
+//go:embed ui.html
+var pageHTML string
+
 type oauthSession struct {
 	Verifier string
 	State    string
 	Expiry   time.Time
 }
-
 
 type server struct {
 	binary     string
@@ -437,6 +440,8 @@ type server struct {
 type runRequest struct {
 	Input       string `json:"input"`
 	AccessToken string `json:"access_token"`
+	Mode        string `json:"mode"`
+	Quality     string `json:"quality"`
 }
 
 type runResponse struct {
@@ -449,7 +454,6 @@ type oauthStartResponse struct {
 	URL   string `json:"url,omitempty"`
 	Error string `json:"error,omitempty"`
 }
-
 
 type tokenResponse struct {
 	AccessToken  string `json:"access_token"`
@@ -509,7 +513,11 @@ func (s *server) handleIndex(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *server) handleBinary(w http.ResponseWriter, _ *http.Request) {
-	writeJSON(w, http.StatusOK, map[string]string{"binary": s.binary, "config": s.configPath})
+	meta := map[string]string{"binary": s.binary, "config": s.configPath}
+	if cfg, err := config.Parse(s.configPath); err == nil {
+		meta["downloads_directory"] = datedDownloadsDirectory(cfg.DownloadsDirectory, time.Now())
+	}
+	writeJSON(w, http.StatusOK, meta)
 }
 
 func (s *server) handleOAuthStart(w http.ResponseWriter, r *http.Request) {
@@ -693,9 +701,23 @@ func (s *server) handleRun(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	args := splitLines(req.Input)
-	if len(args) == 0 {
-		writeJSON(w, http.StatusBadRequest, runResponse{Error: "Bitte mindestens eine URL oder Suche eingeben."})
+	input := strings.TrimSpace(req.Input)
+	if input == "" {
+		writeJSON(w, http.StatusBadRequest, runResponse{Error: "Bitte einen YouTube-Link oder eine Trackliste eingeben."})
+		return
+	}
+
+	mode := strings.TrimSpace(req.Mode)
+	if mode != "youtube" && mode != "tracklist" {
+		writeJSON(w, http.StatusBadRequest, runResponse{Error: "Unbekannter Quellentyp."})
+		return
+	}
+
+	quality := strings.TrimSpace(req.Quality)
+	switch quality {
+	case "medium-hls", "medium", "high", "lossless":
+	default:
+		writeJSON(w, http.StatusBadRequest, runResponse{Error: "Unbekannte Audioqualität."})
 		return
 	}
 
@@ -714,7 +736,18 @@ func (s *server) handleRun(w http.ResponseWriter, r *http.Request) {
 	}
 	defer cleanup()
 
-	cmdArgs := append([]string{"-q"}, args...)
+	cmdArgs := []string{"-q", "-quality", quality}
+	if mode == "tracklist" {
+		trackListPath := filepath.Join(runDir, "tracklist.txt")
+		if err := os.WriteFile(trackListPath, []byte(input+"\n"), 0600); err != nil {
+			writeJSON(w, http.StatusInternalServerError, runResponse{Error: fmt.Sprintf("Trackliste konnte nicht vorbereitet werden: %v", err)})
+			return
+		}
+		cmdArgs = append(cmdArgs, "-tracklist", "-tracklist-file", trackListPath)
+	} else {
+		args := splitLines(input)
+		cmdArgs = append(cmdArgs, args...)
+	}
 	cmd := exec.CommandContext(r.Context(), s.binary, cmdArgs...)
 	cmd.Dir = runDir
 
@@ -735,6 +768,7 @@ func (s *server) prepareRunDir(accessToken string) (string, func(), error) {
 	baseCfg.AccessToken = accessToken
 	baseCfg.RefreshToken = ""
 	baseCfg.TokenExpiresAt = 0
+	baseCfg.DownloadsDirectory = datedDownloadsDirectory(baseCfg.DownloadsDirectory, time.Now())
 
 	tmpDir, err := os.MkdirTemp("", "beatportdl-web-run-")
 	if err != nil {
@@ -758,6 +792,18 @@ func (s *server) prepareRunDir(accessToken string) (string, func(), error) {
 	}
 
 	return tmpDir, cleanup, nil
+}
+
+func datedDownloadsDirectory(configured string, now time.Time) string {
+	configured = filepath.Clean(strings.TrimSpace(configured))
+	if configured == "." || configured == "" {
+		return configured
+	}
+	today := now.Format("2006-01-02")
+	if _, err := time.Parse("2006-01-02", filepath.Base(configured)); err == nil {
+		return filepath.Join(filepath.Dir(configured), today)
+	}
+	return filepath.Join(configured, today)
 }
 
 func resolveBinary(root string) (string, error) {
