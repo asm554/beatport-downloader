@@ -127,6 +127,34 @@ func TestParseLine(t *testing.T) {
 	}
 }
 
+func TestParseCopiedYouTubeTracklistOnOneLine(t *testing.T) {
+	text := `[[00:21](https://www.youtube.com/watch?v=x\&t=21s)] Armand Van Helden - NYC Beats (Soul Mass Transit System Edit) [[06:07](https://www.youtube.com/watch?v=x\&t=367s)] Waifs & Strays - Body Shiver (Hot Natured Remix) [HOT CREATIONS] [[1:01:57](https://www.youtube.com/watch?v=x\&t=3717s)] Jesse Maas - Ltd`
+	entries := ParseText(text)
+	if len(entries) != 3 {
+		t.Fatalf("ParseText() returned %d entries; want 3: %#v", len(entries), entries)
+	}
+	if entries[0].Artist != "Armand Van Helden" || entries[0].Title != "NYC Beats (Soul Mass Transit System Edit)" {
+		t.Fatalf("unexpected first entry: %#v", entries[0])
+	}
+	if entries[1].Title != "Body Shiver (Hot Natured Remix)" {
+		t.Fatalf("label was not removed: %#v", entries[1])
+	}
+}
+
+func TestParseTwoTracksAtSameTimestamp(t *testing.T) {
+	text := `[[1:43:20](https://www.youtube.com/watch?v=x\&t=6200s)] Midland - Final Credits [REGRADED] + Lee Alfred - Rockin’ Poppin’ Full Tilting [CANCER RECORDS]`
+	entries := ParseText(text)
+	if len(entries) != 2 {
+		t.Fatalf("ParseText() returned %d entries; want 2: %#v", len(entries), entries)
+	}
+	if entries[0].Artist != "Midland" || entries[0].Title != "Final Credits" {
+		t.Fatalf("unexpected first entry: %#v", entries[0])
+	}
+	if entries[1].Artist != "Lee Alfred" || entries[1].Title != "Rockin’ Poppin’ Full Tilting" {
+		t.Fatalf("unexpected second entry: %#v", entries[1])
+	}
+}
+
 func TestHasVersionMarker(t *testing.T) {
 	marked := []string{
 		"Teardrops (Rules Extended Mix)",

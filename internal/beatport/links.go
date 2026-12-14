@@ -41,6 +41,14 @@ func (b *Beatport) ParseUrl(inputURL string) (*Link, error) {
 	if err != nil {
 		return nil, err
 	}
+	// Beatport redirects signed-out library links to /?next=/library/playlists/{id}.
+	// Treat the encoded destination like the direct URL so copied links also work.
+	if strings.Trim(u.Path, "/") == "" {
+		if next := u.Query().Get("next"); strings.HasPrefix(next, "/") {
+			u.Path = next
+			u.RawQuery = ""
+		}
+	}
 
 	segments := strings.Split(strings.Trim(u.Path, "/"), "/")
 	segmentsLength := len(segments)

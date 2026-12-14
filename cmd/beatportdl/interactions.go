@@ -73,7 +73,7 @@ func Setup() (cfg *config.AppConfig, cachePath string, err error) {
 }
 
 func (app *application) mainPrompt() {
-	fmt.Print("Enter url or search query: ")
+	fmt.Print("Enter Beatport playlist URL, other URL, or search query: ")
 	input := GetLine()
 	if isBeatportOrBeatsourceURL(input) || isYouTubeURL(input) {
 		app.urls = append(app.urls, input)

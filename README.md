@@ -158,6 +158,10 @@ By default, search returns the results from beatport, if you want to search on b
 ```shell
 ./beatportdl https://www.beatport.com/track/strobe/1696999 https://www.beatport.com/track/move-for-me/591753
 ```
+Download a Beatport playlist directly:
+```shell
+./beatportdl -q -playlist-url "https://www.beatport.com/de/library/playlists/123456"
+```
 ...or provide a text file with urls (separated by a newline)
 ```shell
 ./beatportdl file.txt file2.txt

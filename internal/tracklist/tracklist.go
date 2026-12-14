@@ -34,7 +34,9 @@ func (o Orientation) String() string {
 	return "Artist - Titel"
 }
 
-var lineRE = regexp.MustCompile(`^\s*(?:\[[^]]+\]\([^)]+\)\s*)?(.+?)\s+[\-–—]\s+(.+?)\s*$`)
+var lineRE = regexp.MustCompile(`^\s*(?:\[?\[[^]]+\]\([^)]+\)\]?\s*)?(.+?)\s+[\-–—]\s+(.+?)\s*$`)
+var timestampLinkRE = regexp.MustCompile(`\[?\[\d{1,2}:\d{2}(?::\d{2})?\]\([^)]+\)\]?`)
+var trailingBracketRE = regexp.MustCompile(`\s*\[([^][]+)\]\s*$`)
 
 // versionMarkerRE matches a parenthesised or bracketed mix version such as
 // "(Extended Mix)", "(Maz Remix)" or "[Radio Edit]". These only ever belong to
@@ -56,11 +58,47 @@ func ParseLine(line string) (Entry, bool) {
 	if len(matches) != 3 {
 		return Entry{}, false
 	}
+	title := strings.TrimSpace(matches[2])
+	if label := trailingBracketRE.FindStringSubmatch(title); len(label) == 2 && !HasVersionMarker(label[0]) {
+		title = strings.TrimSpace(title[:len(title)-len(label[0])])
+	}
 	return Entry{
 		Original: line,
 		Artist:   strings.TrimSpace(matches[1]),
-		Title:    strings.TrimSpace(matches[2]),
+		Title:    title,
 	}, true
+}
+
+// ParseText accepts both normal one-entry-per-line lists and copied YouTube
+// descriptions where multiple Markdown timestamp links occur on one line.
+func ParseText(text string) []Entry {
+	text = strings.ReplaceAll(strings.ReplaceAll(text, "\r\n", "\n"), "\r", "\n")
+	entries := make([]Entry, 0)
+	for _, line := range strings.Split(text, "\n") {
+		starts := timestampLinkRE.FindAllStringIndex(line, -1)
+		if len(starts) == 0 {
+			entries = appendSegmentEntries(entries, line)
+			continue
+		}
+		for i, start := range starts {
+			end := len(line)
+			if i+1 < len(starts) {
+				end = starts[i+1][0]
+			}
+			entries = appendSegmentEntries(entries, line[start[0]:end])
+		}
+	}
+	return entries
+}
+
+func appendSegmentEntries(entries []Entry, segment string) []Entry {
+	// Some descriptions list two simultaneously mixed tracks at one timestamp.
+	for _, part := range strings.Split(segment, " + ") {
+		if entry, ok := ParseLine(strings.TrimSpace(part)); ok {
+			entries = append(entries, entry)
+		}
+	}
+	return entries
 }
 
 // HasVersionMarker reports whether value carries a mix version suffix.

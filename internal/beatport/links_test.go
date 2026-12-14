@@ -17,6 +17,8 @@ func TestParseURL(t *testing.T) {
 		{"track", "https://www.beatport.com/track/example/29485765", TrackLink, 29485765},
 		{"api track", "https://api.beatport.com/v4/catalog/tracks/29485765/", TrackLink, 29485765},
 		{"playlist", "https://www.beatport.com/library/playlists/12345", PlaylistLink, 12345},
+		{"localized playlist", "https://www.beatport.com/de/library/playlists/12345", PlaylistLink, 12345},
+		{"redirected playlist", "https://www.beatport.com/?next=%2Flibrary%2Fplaylists%2F12345", PlaylistLink, 12345},
 	}
 
 	for _, tt := range tests {

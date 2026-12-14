@@ -60,14 +60,14 @@ func readTrackList(path string) ([]trackListEntry, error) {
 				}
 			}
 		}
-		entry, ok := parseTrackListLine(line)
-		if !ok {
+		parsed := tracklist.ParseText(line)
+		if len(parsed) == 0 {
 			if strings.TrimSpace(line) != "" {
 				fmt.Printf("Übersprungen (Format nicht erkannt): %s\n", line)
 			}
 			continue
 		}
-		entries = append(entries, entry)
+		entries = append(entries, parsed...)
 	}
 	if err := scanner.Err(); err != nil {
 		return nil, err

@@ -115,6 +115,7 @@ func main() {
 	trackListModeFlag := flag.Bool("tracklist", false, "Resolve and download tracks from an Artist - Title list")
 	trackListFileFlag := flag.String("tracklist-file", "", "Text file containing Artist - Title lines")
 	playlistModeFlag := flag.Bool("playlist", false, "Create or fill a Beatport playlist from a track list")
+	playlistURLFlag := flag.String("playlist-url", "", "Download a Beatport playlist from its direct URL")
 	playlistIDFlag := flag.Int64("playlist-id", 0, "Fill an existing Beatport playlist ID")
 	playlistNameFlag := flag.String("playlist-name", "", "Name for a new private Beatport playlist")
 	playlistFileFlag := flag.String("playlist-file", "", "Text file containing Artist - Title lines")
@@ -142,6 +143,16 @@ func main() {
 			app.FatalError("tracklist", err)
 		}
 		return
+	}
+	if playlistURL := strings.TrimSpace(*playlistURLFlag); playlistURL != "" {
+		link, err := app.bp.ParseUrl(playlistURL)
+		if err != nil {
+			app.FatalError("playlist-url", err)
+		}
+		if link.Type != beatport.PlaylistLink {
+			app.FatalError("playlist-url", fmt.Errorf("URL ist keine Beatport-Playlist"))
+		}
+		app.urls = append(app.urls, playlistURL)
 	}
 
 	for _, arg := range inputArgs {
